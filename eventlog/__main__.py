@@ -246,7 +246,7 @@ def consume(args):
         print(json.dumps(record, ensure_ascii=False))
 
     # Commit only after printing, so a crash means the records are read again
-    # (at-least-once, as the README promises)
+    # (at-least-once, as docs/design.md promises)
     if args.commit and records:
         consumer.commit(args.topic, args.partition, records[-1]['offset'] + 1)
 

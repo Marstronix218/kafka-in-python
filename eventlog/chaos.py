@@ -97,7 +97,7 @@ def plan_faults(seed, duration, interval, broker_ids, consumers):
             fault['description'] = (f'{broker} handles /produce but loses {probability:.0%} '
                                     f'of the replies')
         elif kind == 'partition':
-            # A rule on each side, as in the README
+            # A rule on each side, as in docs/usage.md (Fault injection)
             fault['rules'] = {broker: [{'action': 'drop', 'to': peer} for peer in peers]}
             fault['rules'].update({peer: [{'action': 'drop', 'to': broker}] for peer in peers})
             fault['description'] = (f"network partition: {broker} is cut off from "
