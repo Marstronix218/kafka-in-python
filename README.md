@@ -4,6 +4,12 @@ A Python distributed event log with three independent HTTP brokers, partitioned 
 
 This repository covers project weeks 4 to 15 (see [Progress](#progress)). [REFERENCES.md](REFERENCES.md) lists the Kafka source files and docs that each part of the code is based on.
 
+## Demo video
+
+[Watch the narrated walkthrough (4:25)](docs/demo/eventlog-demo.mp4) · [Download subtitles](docs/demo/eventlog-demo.srt)
+
+The demo follows one order through the dashboard and terminal. It shows how the order key selects a partition, how a producer retry avoids a duplicate record, and how a consumer group resumes from its committed offset. It also isolates a broker to show leader failover, continued writes, and replica catch-up.
+
 ## Quick start
 
 Requires Python 3.11 or newer, or Docker Compose. The application itself uses only the Python standard library.

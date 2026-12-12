@@ -1,0 +1,143 @@
+1
+00:00:00,000 --> 00:00:04,600
+What happens if the broker handling an order goes offline before the order ships?
+
+2
+00:00:04,600 --> 00:00:14,000
+We'll follow one order through this Kafka-inspired event log, built in Python. It uses HTTP and JSON to connect the processes.
+
+3
+00:00:14,000 --> 00:00:23,200
+I've started a controller, three brokers, and the dashboard. This shell function runs the Python module and supplies our local controller address.
+
+4
+00:00:23,200 --> 00:00:30,700
+Read the events table across. Each of the three partitions has one leader, marked with a star, and two followers.
+
+5
+00:00:30,700 --> 00:00:39,400
+Focus on partition zero. Broker b1 is its leader. The last column lists the in-sync replicas, or ISR.
+
+6
+00:00:39,400 --> 00:00:46,300
+Let's publish a placed event. The topic is events, the key is order-3, and the value is a JSON object.
+
+7
+00:00:46,300 --> 00:00:54,900
+The client hashes the key to choose partition zero. Its first record gets offset zero. An offset is a position within one partition.
+
+8
+00:00:54,900 --> 00:01:01,700
+I supplied a producer ID and sequence number. Imagine the broker saved the event, but we lost the reply.
+
+9
+00:01:01,700 --> 00:01:06,800
+Let's repeat the exact same command. Watch the duplicate field in the second reply.
+
+10
+00:01:06,800 --> 00:01:15,900
+It's now true, and the offset is still zero. The broker recognized the producer and sequence, so the retry didn't append a second record.
+
+11
+00:01:15,900 --> 00:01:23,300
+Here's the proof on disk. Each broker shows one record held and one committed. Those are three copies of the same event.
+
+12
+00:01:23,300 --> 00:01:30,200
+Now we'll send the paid event from the dashboard. Keeping the same key puts both updates in the same partition, in order.
+
+13
+00:01:30,200 --> 00:01:36,800
+Leave acknowledgements at two. That's the minimum number of in-sync replicas this project requires for a write.
+
+14
+00:01:36,800 --> 00:01:43,900
+Click Send. We get offset one. The leader pushes the record to its in-sync followers before acknowledging success.
+
+15
+00:01:43,900 --> 00:01:49,100
+Logged and committed both show two. Committed means a reader can now fetch both records.
+
+16
+00:01:49,100 --> 00:01:58,200
+Produced only shows one. It counts client reports. The dashboard reported its write, while our terminal producer didn't send statistics.
+
+17
+00:01:58,200 --> 00:02:05,000
+Let's read as a consumer group called warehouse. The controller assigns partitions, so we don't have to specify one.
+
+18
+00:02:05,000 --> 00:02:11,400
+Our single member gets both records. First placed at offset zero, then paid at offset one.
+
+19
+00:02:11,400 --> 00:02:17,900
+The command prints the batch, commits its progress, and leaves. Let's check what the group remembers.
+
+20
+00:02:17,900 --> 00:02:26,300
+For partition zero, the committed group offset is two. That's the next position to read, even though the last record was number one.
+
+21
+00:02:26,300 --> 00:02:33,200
+The dashboard shows zero lag. The brokers have made two records readable, and the group has finished both.
+
+22
+00:02:33,200 --> 00:02:39,800
+Now let's cut off the leader. Under fault injection, I'll isolate b1. The process stays running.
+
+23
+00:02:39,800 --> 00:02:47,200
+These two rules drop incoming and outgoing traffic. That includes the heartbeats that tell the controller a broker is alive.
+
+24
+00:02:47,200 --> 00:02:54,100
+After two seconds without a heartbeat, the controller marks b1 down. Watch what happens to partition zero.
+
+25
+00:02:54,100 --> 00:03:02,900
+b2 now leads. The epoch increased from zero to one. That change lets replicas reject messages from the old leader.
+
+26
+00:03:02,900 --> 00:03:10,600
+With b1 still isolated, let's send shipped for the same order. Two in-sync replicas remain, enough to accept the write.
+
+27
+00:03:10,600 --> 00:03:16,200
+The reply gives us offset two. The new leader continued the existing sequence of offsets.
+
+28
+00:03:16,200 --> 00:03:23,500
+Let's check the terminal. b1 is down, while b2 and b3 each hold three committed records for partition zero.
+
+29
+00:03:23,500 --> 00:03:31,600
+Look at the warehouse group. Its next offset is still two. The difference between three and two is one unread record.
+
+30
+00:03:31,600 --> 00:03:38,000
+I'll clear the fault rules. Now b1 can send heartbeats again, and the leader can push the missing record to it.
+
+31
+00:03:38,000 --> 00:03:45,500
+All three replicas show three out of three. b1 has rejoined the in-sync set, and b2 keeps the star.
+
+32
+00:03:45,500 --> 00:03:51,600
+Let's run the warehouse consumer again. It resumes from the saved position and prints just the shipped event.
+
+33
+00:03:51,600 --> 00:03:59,900
+The next offset is now three. In a Python application, commit after processing. A crash before that commit can cause redelivery.
+
+34
+00:03:59,900 --> 00:04:07,000
+Finally, use Read records to inspect partition zero from offset zero, independently of the group's position.
+
+35
+00:04:07,000 --> 00:04:15,000
+Placed, paid, shipped. The retry left one copy of placed in the partition, and the change of leader preserved the order.
+
+36
+00:04:15,000 --> 00:04:24,800
+The group's lag is back to zero. In this project the controller keeps group offsets in memory, so restarting it would lose that progress.
