@@ -21,6 +21,11 @@ services:
     ports: ["9003:8000"]
     volumes: ["broker3-data:/data"]
     depends_on: [controller]
+  dashboard:
+    build: .
+    command: python -m eventlog dashboard --controller http://controller:8000 --host 0.0.0.0 --port 8000
+    ports: ["8080:8000"]
+    depends_on: [controller]
 volumes:
   broker1-data:
   broker2-data:

@@ -39,6 +39,10 @@ HTTP 422 stands for two Kafka errors, [`OUT_OF_ORDER_SEQUENCE_NUMBER`](https://g
 
 1 MiB is the default for the producer setting `max.request.size` ([`ProducerConfig.java`](https://github.com/apache/kafka/blob/0b021e8c786eda5158ff8e5de142ae1fe32b52ef/clients/src/main/java/org/apache/kafka/clients/producer/ProducerConfig.java#L461)). The broker has a similar limit called `message.max.bytes`. A record over the limit gets a 413 here, which is roughly Kafka's `MESSAGE_TOO_LARGE`.
 
+### `Server`
+
+The listen queue is raised to 128 because the default of 5 overflows when many clients connect at once. This has no Kafka counterpart; Kafka's socket server sets its backlog from `socket.listen.backlog.size`.
+
 ## eventlog/storage.py
 
 ### `PartitionLog`
@@ -125,6 +129,22 @@ The controller side of AlterPartition ([`AlterPartitionRequest.json`](https://gi
 
 A very small version of Kafka's Metadata API, which clients use to find topics, partitions and brokers.
 
+### `ControllerState.join_group()`, `group_heartbeat()`, `leave_group()` and `_expire_members()`
+
+The group coordinator is a broker-side component in Kafka, `GroupCoordinator`, which handles `JoinGroup`, `SyncGroup`, `Heartbeat` and `LeaveGroup`. This version keeps one idea from it: a member that is new, leaves or stops heartbeating changes the group's generation. It leaves out the two-phase join (every member waits for the others before it gets an assignment), the group leader that computes the assignment on the client, protocol negotiation, and the newer KIP-848 group protocol. The coordinator here is the controller, assigns partitions itself, and rebalances at once. `_expire_members()` does the job of `session.timeout.ms` (`onExpireHeartbeat` in the coordinator), but checks lazily on each group request, not from a timer, and the 3-second default is shorter than Kafka's.
+
+### `ControllerState._rebalance()`
+
+Kafka's `RangeAssignor` gives each consumer a consecutive range of partitions per topic over the sorted member ids, with the first members getting one extra when the count doesn't divide. This does the same for the single topic of a group. Kafka's assignors also handle several topics, and offer sticky and cooperative variants that this code does not have.
+
+### `ControllerState.commit_group_offset()` and `group_offsets()`
+
+Kafka's `OffsetCommit` is rejected with `ILLEGAL_GENERATION` for an old generation and `UNKNOWN_MEMBER_ID` for an unknown member, which the 409 and 404 answers here stand for. Kafka stores group offsets in the `__consumer_offsets` topic, so they survive a restart and are replicated. Here they are in the controller's memory. Rejecting a commit below the stored offset and a commit for a partition the member doesn't own are extra checks that Kafka does not make.
+
+### `ControllerState.report_stats()` and `stats()`
+
+No Kafka counterpart. They are used by the dashboard to show how many records producers sent and consumers received.
+
 ## eventlog/faults.py
 
 ### `FaultInjector`
@@ -138,6 +158,16 @@ Trogdor's process fault ([`ProcessStopFaultController`](https://github.com/apach
 ### `run_benchmark()`
 
 Kafka's [`ProducerPerformance`](https://github.com/apache/kafka/blob/0b021e8c786eda5158ff8e5de142ae1fe32b52ef/tools/src/main/java/org/apache/kafka/tools/ProducerPerformance.java#L52) tool writes a number of records and prints records/s with the 50th, 95th, 99th and 99.9th percentile latency ([lines 564-565](https://github.com/apache/kafka/blob/0b021e8c786eda5158ff8e5de142ae1fe32b52ef/tools/src/main/java/org/apache/kafka/tools/ProducerPerformance.java#L564-L565)). The benchmark here reports records/s and p50, p95, p99 and maximum latency of each `produce()` call, retries included. It also starts its own cluster, can inject a fault, samples replication lag from every broker's `/status`, and reads every partition back to count duplicate and lost records. [`EndToEndLatency`](https://github.com/apache/kafka/blob/0b021e8c786eda5158ff8e5de142ae1fe32b52ef/tools/src/main/java/org/apache/kafka/tools/EndToEndLatency.java#L65) measures the time from producing a record to consuming it. This benchmark doesn't measure that.
+
+## eventlog/chaos.py
+
+### `plan_faults()` and `ChaosTest`
+
+Kafka's Trogdor framework runs a coordinator that schedules fault tasks (network partitions, process kills and pauses) on agents while workloads run, which is the idea behind this test. The fault kinds here come from `faults.py` and from killing processes, and a seeded random plan stands in for Trogdor's JSON task specs. Kafka's system tests (`ducktape`) pair such faults with verifiable producers and consumers that check for lost and duplicated records afterwards, as `check_consumed()` and the checks in `ChaosTest.verify()` do.
+
+### `ProcessedLog`
+
+An idempotent consumer for at-least-once delivery, since this project has no transactions. The same technique is described in the Message Delivery Semantics section of the design docs, where a consumer that stores its output and offset together, or deduplicates by a unique key, gets effectively exactly-once results. Here the key is `(partition, offset)`.
 
 ## eventlog/client.py
 
@@ -156,3 +186,7 @@ The producer id and the per-partition sequence numbers come from [KIP-98](https:
 ### `Consumer.position()`, `seek()` and `commit()`
 
 The method names come from the Kafka consumer API, which has the same three methods in the [Java client](https://github.com/apache/kafka/blob/0b021e8c786eda5158ff8e5de142ae1fe32b52ef/clients/src/main/java/org/apache/kafka/clients/consumer/KafkaConsumer.java#L1304-L1378), [kafka-python](https://github.com/dpkp/kafka-python/blob/4b9518e2c8d79613c129e7feb20d93e7fe9bcf9b/kafka/consumer/group.py#L685-L1053) and [confluent-kafka-python](https://github.com/confluentinc/confluent-kafka-python/blob/4d306865a29fdec0162136265ed02ef2a745b146/src/confluent_kafka/src/Consumer.c#L1666-L1743). What a committed offset means comes from the [`KafkaConsumer` javadoc](https://github.com/apache/kafka/blob/0b021e8c786eda5158ff8e5de142ae1fe32b52ef/clients/src/main/java/org/apache/kafka/clients/consumer/KafkaConsumer.java#L287): "The committed offset should always be the offset of the next message that your application will read." Committing after processing gives at-least-once delivery. Kafka keeps committed offsets in the `__consumer_offsets` topic through a group coordinator. This consumer writes them to a local JSON file, and there are no consumer groups.
+
+### `GroupConsumer`
+
+The method names `poll()`, `commit()` and `close()` and the cycle of join, heartbeat and rejoin after being fenced come from the Java client's [`KafkaConsumer`](https://github.com/apache/kafka/blob/0b021e8c786eda5158ff8e5de142ae1fe32b52ef/clients/src/main/java/org/apache/kafka/clients/consumer/KafkaConsumer.java) and its `ConsumerCoordinator`. Differences: `poll()` sends the heartbeats itself, where Kafka uses a background heartbeat thread, and the consumer needs no separate `subscribe()` or `commitSync()` step. After a fence it joins again and reads from the committed offsets, as Kafka does after `CommitFailedException`.

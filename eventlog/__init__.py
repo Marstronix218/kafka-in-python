@@ -2,4 +2,4 @@
 
 from .client import ClusterClient, Consumer
 
-__all__ = ["ClusterClient", "Consumer"]
+__all__ = ['ClusterClient', 'Consumer']

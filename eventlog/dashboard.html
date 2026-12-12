@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eventlog dashboard</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1d2430; --muted: #646c79; --line: #e2e5ea;
+    --grid: #eceef1; --axis: #c2c6cc;
+    --up: #1f8a4c; --down: #c0392b; --warn: #b7791f; --accent: #2f6fde;
+    /* One color per pipeline stage, used in the pipeline, the chart and the replica bars */
+    --produced: #f47230; --logged: #84b9f3; --committed: #257de0; --consumed: #00b894;
+    --held: var(--logged);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --panel: #1c2027; --ink: #e4e7ec; --muted: #949cab; --line: #2c323c;
+      --grid: #262b33; --axis: #474d57;
+      --up: #3fb871; --down: #e5675a; --warn: #d9a441; --accent: #6b9cf0;
+      --produced: #e76624; --logged: #1757ac; --committed: #338ced; --consumed: #00a888;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; }
+  header .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  header .spacer { flex: 1; }
+  main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) 380px; max-width: 1640px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 12px; }
+  .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .head h2 { margin: 0; }
+  .head .spacer { flex: 1; }
+  .col { display: grid; gap: 20px; align-content: start; min-width: 0; }
+  .small { color: var(--muted); font-size: 12px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--warn); color: #fff; margin-left: 6px; white-space: nowrap; }
+  .badge.down { background: var(--down); }
+  .badge.info { background: var(--accent); }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+
+  /* Broker health strip */
+  #health { display: flex; gap: 12px; flex-wrap: wrap; padding: 16px 24px 0; max-width: 1640px; }
+  .node { flex: 1 1 180px; max-width: 280px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--up); border-radius: 8px; padding: 10px 12px; }
+  .node .title { display: flex; align-items: center; gap: 4px; }
+  .node .name { font-weight: 600; font-size: 15px; }
+  .node .state { font-weight: 600; font-size: 12px; letter-spacing: .03em; color: var(--up); }
+  .node.up .dot, .node.faulty .dot { background: var(--up); }
+  .node.down { border-left-color: var(--down); background: color-mix(in srgb, var(--down) 8%, var(--panel)); }
+  .node.down .dot { background: var(--down); }
+  .node.down .state { color: var(--down); }
+  .node.faulty { border-left-color: var(--warn); }
+  .node .lines { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .node .lines .warn { color: var(--warn); font-weight: 600; }
+
+  /* Pipeline */
+  .pipe { display: grid; grid-template-columns: 88px repeat(3, minmax(76px, 1fr) minmax(92px, 1fr)) minmax(210px, 1.6fr); align-items: stretch; column-gap: 4px; }
+  .pipe .colhead { font-size: 12px; color: var(--muted); padding: 0 6px 6px; line-height: 1.25; }
+  .pipe .colhead b { display: block; color: var(--ink); font-weight: 600; font-size: 13px; }
+  .pipe .colhead.gaphead { text-align: center; }
+  .pipe .label { padding: 9px 6px; font-weight: 600; display: flex; align-items: flex-start; font-variant-numeric: tabular-nums; }
+  .pipe .rowline { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+  .pipe .total { font-size: 17px; }
+  .stage { padding: 7px 8px; border-left: 4px solid var(--line); border-radius: 3px; font-variant-numeric: tabular-nums; }
+  .stage .v { font-size: 18px; font-weight: 600; line-height: 1.2; }
+  .pipe .stage.partrow .v { font-size: 15px; }
+  .pipe .partrow .grp, .pipe .gap.partrow .g { height: 20px; }
+  .stage.produced { border-left-color: var(--produced); }
+  .stage.logged { border-left-color: var(--logged); }
+  .stage.committed { border-left-color: var(--committed); }
+  .stage.consumed { border-left-color: var(--consumed); }
+  .stage.stalled { background: color-mix(in srgb, var(--down) 12%, transparent); outline: 1px solid var(--down); }
+  .stage .grp { display: flex; align-items: baseline; gap: 6px; height: 24px; }
+  .stage .tag { font-size: 11px; font-weight: 600; color: var(--down); white-space: nowrap; }
+  .stage .grp.stalled { background: color-mix(in srgb, var(--down) 12%, transparent); border-radius: 3px; margin: 0 -4px; padding: 0 4px; }
+  .stage .tag.warn { color: var(--warn); }
+  .gap { display: flex; flex-direction: column; align-items: center; padding: 7px 4px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+  .gap .g { white-space: nowrap; height: 24px; display: flex; align-items: center; gap: 3px; }
+  .gap .g b { font-size: 14px; color: var(--ink); font-weight: 600; }
+  .gap .g.zero b { color: var(--muted); font-weight: 400; }
+  .gap .g.stalled { color: var(--down); background: color-mix(in srgb, var(--down) 12%, transparent); border-radius: 10px; padding: 0 8px; font-weight: 600; }
+  .gap .g.stalled b { color: var(--down); }
+  .flow { grid-column: 2 / -1; display: flex; height: 5px; border-radius: 3px; overflow: hidden; background: var(--grid); margin: 2px 0 8px; gap: 2px; }
+  .flow span { flex-shrink: 1; min-width: 0; }
+  #clientTable { font-size: 12px; }
+  #clientTable th, #clientTable td { padding: 5px 6px; }
+  .flow span { display: block; height: 100%; }
+
+  /* Chart */
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: 260px; overflow: visible; }
+  .chart text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .chart .gridline { stroke: var(--grid); }
+  .chart .baseline { stroke: var(--axis); }
+  .chart path.series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .produced { stroke: var(--produced); fill: var(--produced); }
+  .chart .committed { stroke: var(--committed); fill: var(--committed); }
+  .chart .consumed { stroke: var(--consumed); fill: var(--consumed); }
+  .chart .endlabel { fill: var(--ink); font-size: 12px; }
+  .chart .marker line { stroke-width: 1; stroke-dasharray: 3 3; }
+  .chart .marker rect { stroke: none; }
+  .chart .marker text { fill: #fff; font-size: 10px; font-weight: 700; }
+  .chart .crosshair { stroke: var(--muted); stroke-width: 1; }
+  .chart .hit { fill: transparent; }
+  .chart .empty { font-size: 13px; }
+  .k-broker { stroke: var(--down); fill: var(--down); }
+  .k-up { stroke: var(--up); fill: var(--up); }
+  .k-leader { stroke: var(--accent); fill: var(--accent); }
+  .k-isr { stroke: var(--warn); fill: var(--warn); }
+  .k-group { stroke: var(--muted); fill: var(--muted); }
+  .k-fault { stroke: var(--warn); fill: var(--warn); }
+  .tag-k { display: inline-block; min-width: 18px; text-align: center; font-size: 10px; font-weight: 700; color: #fff; border-radius: 3px; padding: 0 4px; margin-right: 6px; }
+  .tag-k.k-broker { background: var(--down); } .tag-k.k-up { background: var(--up); }
+  .tag-k.k-leader { background: var(--accent); } .tag-k.k-isr, .tag-k.k-fault { background: var(--warn); }
+  .tag-k.k-group { background: var(--muted); }
+  #tooltip { position: absolute; pointer-events: none; display: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); min-width: 170px; z-index: 2; font-variant-numeric: tabular-nums; }
+  #tooltip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; color: var(--ink); padding: 3px 10px; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  #timeline { margin: 10px 0 0; padding: 0; list-style: none; max-height: 168px; overflow: auto; border-top: 1px solid var(--line); }
+  #timeline li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  #timeline time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 64px; }
+
+  /* Consumer groups */
+  .group { border-top: 1px solid var(--line); padding: 12px 0 4px; }
+  .group:first-child { border-top: 0; padding-top: 0; }
+  .group .gtitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; }
+  .group .gname { font-weight: 600; font-size: 15px; }
+  .group .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .meter { display: inline-block; width: 60px; height: 6px; border-radius: 3px; background: var(--grid); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .meter span { display: block; height: 100%; background: var(--up); }
+  tr.warn .meter span { background: var(--warn); }
+  tr.late .meter span { background: var(--down); }
+  tr.late td { color: var(--muted); }
+  tr.late .late-label { color: var(--down); font-weight: 600; }
+  tr.idle td { color: var(--muted); }
+
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-weight: 500; color: var(--muted); font-size: 12px; }
+  td.r, th.r { text-align: right; }
+  .noleader { color: var(--down); font-weight: 600; }
+  .cell { min-width: 120px; }
+  .cell .nums { font-size: 12px; }
+  .cell.leader .nums { font-weight: 600; }
+  .cell.out .nums { color: var(--warn); }
+  .cell.gone .nums { color: var(--down); }
+  .bar { position: relative; height: 6px; border-radius: 3px; background: var(--line); margin-top: 3px; overflow: hidden; }
+  .bar span { position: absolute; left: 0; top: 0; bottom: 0; }
+  .bar .held { background: var(--held); } .bar .committed { background: var(--committed); }
+  .note { margin-top: 10px; }
+  form { display: grid; gap: 8px; }
+  label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; }
+  input, select, textarea, button { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; }
+  textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+  button { cursor: pointer; background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.plain { background: transparent; color: var(--ink); border-color: var(--line); }
+  button.danger { background: transparent; color: var(--down); border-color: var(--down); }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .out { margin-top: 6px; font-size: 12px; font-family: ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; max-height: 160px; overflow: auto; }
+  .err { color: var(--down); }
+  .records td { font-family: ui-monospace, monospace; font-size: 12px; }
+  .fault { border-top: 1px solid var(--line); padding: 8px 0; }
+  .fault:first-of-type { border-top: 0; }
+  .rule { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: ui-monospace, monospace; font-size: 12px; padding: 2px 0; }
+  .rule button { padding: 0 6px; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .banner { display: none; padding: 8px 24px; color: #fff; }
+  #banner { background: var(--down); }
+  #controllerBanner { background: var(--warn); }
+  /* Last known state while the controller is unreachable */
+  .stale #pipeline, .stale #groups, .stale #pbody, .stale .node + .node { opacity: .5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>eventlog dashboard</h1>
+  <span class="meta" id="updated">connecting…</span>
+  <span class="spacer"></span>
+  <label style="display:flex;gap:6px;align-items:center">
+    refresh
+    <select id="interval">
+      <option value="500">0.5 s</option>
+      <option value="1000" selected>1 s</option>
+      <option value="3000">3 s</option>
+      <option value="0">paused</option>
+    </select>
+  </label>
+</header>
+<div id="banner" class="banner" role="alert"></div>
+<div id="controllerBanner" class="banner" role="alert"></div>
+
+<div id="health" aria-label="broker health"></div>
+
+<main>
+  <div class="col">
+    <section>
+      <div class="head">
+        <h2>Pipeline</h2>
+        <span class="small">records per stage; the numbers between stages are records waiting for the next one</span>
+      </div>
+      <div id="pipeline"></div>
+      <div class="legend">
+        <span><span class="swatch" style="background:var(--produced)"></span>produced: sent by producers that report stats (about once a second)</span>
+        <span><span class="swatch" style="background:var(--logged)"></span>logged: leader's log end</span>
+        <span><span class="swatch" style="background:var(--committed)"></span>committed: high watermark</span>
+        <span><span class="swatch" style="background:var(--consumed)"></span>consumed: group's committed offset</span>
+        <span><b style="color:var(--down)">red</b> = waiting records and the next stage has not moved for 3 s</span>
+      </div>
+    </section>
+
+    <section>
+      <div class="head">
+        <h2>Throughput</h2>
+        <span class="small" id="chartNote">last 3 minutes, kept in this browser tab</span>
+        <span class="spacer"></span>
+        <label style="display:flex;gap:6px;align-items:center">topic <select id="chartTopic" class="topics"></select></label>
+        <span class="seg" role="group" aria-label="chart values">
+          <button type="button" id="modeRate" aria-pressed="true">records/s</button>
+          <button type="button" id="modeTotal" aria-pressed="false">total records</button>
+        </span>
+      </div>
+      <div class="chart" id="chart">
+        <svg id="chartSvg" role="img" aria-label="produced, committed and consumed records over time"></svg>
+        <div id="tooltip"></div>
+      </div>
+      <div class="legend" id="chartLegend"></div>
+      <div class="legend">
+        <span><span class="tag-k k-broker">B</span>broker down / <span class="tag-k k-up">B</span>up</span>
+        <span><span class="tag-k k-leader">L</span>leader change</span>
+        <span><span class="tag-k k-isr">I</span>ISR change</span>
+        <span><span class="tag-k k-group">G</span>group rebalance</span>
+        <span><span class="tag-k k-fault">F</span>fault rules changed</span>
+      </div>
+      <ul id="timeline" aria-label="cluster events"></ul>
+    </section>
+
+    <section>
+      <div class="head">
+        <h2>Consumer groups</h2>
+        <span class="small" id="sessionNote"></span>
+      </div>
+      <div id="groups"></div>
+    </section>
+
+    <section>
+      <h2>Partitions</h2>
+      <table>
+        <thead id="phead"></thead>
+        <tbody id="pbody"></tbody>
+      </table>
+      <div class="small note">
+        Each replica cell shows <b>records held / committed</b> in that broker's own log.
+        <span class="swatch" style="background:var(--committed)"></span>committed,
+        <span class="swatch" style="background:var(--held)"></span>held but not yet committed.
+        ★ = leader. Orange = alive but outside the ISR.
+      </div>
+    </section>
+
+    <section>
+      <h2>Read records</h2>
+      <form id="readForm">
+        <div class="row">
+          <label>topic <select name="topic" class="topics"></select></label>
+          <label>partition <input name="partition" type="number" min="0" value="0"></label>
+          <label>offset <input name="offset" type="number" min="0" value="0"></label>
+          <label>limit <input name="limit" type="number" min="1" value="50"></label>
+        </div>
+        <div class="actions"><button>Read</button></div>
+      </form>
+      <div id="readOut" class="small"></div>
+      <table class="records"><tbody id="records"></tbody></table>
+    </section>
+  </div>
+
+  <div class="col">
+    <section>
+      <h2>Produce</h2>
+      <form id="produceForm">
+        <label>topic <select name="topic" class="topics"></select></label>
+        <label>value (JSON) <textarea name="value" rows="2">{"status": "placed"}</textarea></label>
+        <div class="row">
+          <label>key <input name="key" placeholder="optional"></label>
+          <label>partition <input name="partition" type="number" min="0" placeholder="by key"></label>
+        </div>
+        <div class="row">
+          <label>acks <input name="acks" type="number" min="1" value="2"></label>
+          <label>count <input name="count" type="number" min="1" max="1000" value="1"></label>
+        </div>
+        <div class="actions"><button>Send</button></div>
+      </form>
+      <div id="produceOut" class="out"></div>
+    </section>
+
+    <section>
+      <h2>Fault injection</h2>
+      <div id="faults"></div>
+      <form id="faultForm" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+        <div class="row">
+          <label>broker <select name="broker" id="faultBroker"></select></label>
+          <label>action
+            <select name="action">
+              <option>drop</option><option>drop_response</option><option>delay</option><option>duplicate</option>
+            </select>
+          </label>
+          <label>direction <select name="direction"><option>out</option><option>in</option></select></label>
+        </div>
+        <div class="row">
+          <label>to <input name="to" value="*" title="broker id, controller, or * (outgoing only)"></label>
+          <label>path <input name="path" value="*" title="/replicate, /produce, … or *"></label>
+        </div>
+        <div class="row">
+          <label>probability <input name="probability" type="number" min="0" max="1" step="0.05" value="1"></label>
+          <label>seconds <input name="seconds" type="number" min="0" step="0.05" value="0" title="delay rules only"></label>
+        </div>
+        <div class="actions"><button>Add rule</button></div>
+      </form>
+      <div id="faultOut" class="out"></div>
+    </section>
+
+    <section>
+      <h2>Clients</h2>
+      <table id="clientTable">
+        <thead><tr><th>client</th><th>kind</th><th class="r">records</th><th class="r">last report</th></tr></thead>
+        <tbody id="clients"></tbody>
+      </table>
+      <div class="small note">
+        Producers and consumers created with <code>report_stats=True</code>. Consumer counts include redeliveries.
+        Gray = no report for 5 s (idle, blocked or gone).
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+let status = null, timer = null;
+
+// Browser-side history for the chart, the event timeline and stall detection
+const HISTORY_SECONDS = 180;
+const RATE_WINDOW_SECONDS = 5;
+const STALL_SECONDS = 3;
+const IDLE_CLIENT_SECONDS = 5;
+const history = [];
+const events = [];
+const changes = new Map();
+const rebalancedAt = {};
+const groupDash = {};
+const DASHES = ['', '7 4', '2 3', '10 3 2 3'];
+let previous = null, controllerUp = true, now = 0;
+// Refreshes can overlap, so an answer older than the one shown is dropped
+let refreshCount = 0, shownRefresh = 0;
+let chartMode = 'rate', hoverX = null;
+
+async function api(path, body) {
+  const options = body === undefined ? {} :
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value == null) continue;
+    if (name === 'class') node.className = value;
+    else if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else node.setAttribute(name, value);
+  }
+  for (const child of children.flat()) {
+    if (child != null) node.append(child.nodeType ? child : String(child));
+  }
+  return node;
+}
+
+function esc(text) {
+  return String(text).replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+function fmt(n) {
+  if (n == null) return '–';
+  if (Math.abs(n) < 10 && !Number.isInteger(n)) return n.toFixed(1);
+  return Math.round(n).toLocaleString('en-US');
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+function clock(t) {
+  return new Date(t * 1000).toLocaleTimeString([], { hour12: false });
+}
+
+function formatRule(rule) {
+  let text = `${rule.action} ${rule.direction}`;
+  if (rule.direction === 'out') text += ` to=${rule.to}`;
+  text += ` path=${rule.path}`;
+  if (rule.probability < 1) text += ` p=${rule.probability}`;
+  if (rule.action === 'delay') text += ` ${rule.seconds}s`;
+  return text;
+}
+
+// Events: compare each new status with the last one
+
+function addEvent(kind, glyph, text) {
+  events.push({ t: now, kind, glyph, text });
+  if (events.length > 200) events.shift();
+}
+
+function detectEvents(before, after) {
+  const wasAlive = new Set(before.alive_brokers), isAlive = new Set(after.alive_brokers);
+  for (const id of Object.keys(after.brokers)) {
+    if (wasAlive.has(id) && !isAlive.has(id)) addEvent('k-broker', 'B', `${id} is down (no heartbeat)`);
+    if (!wasAlive.has(id) && isAlive.has(id)) addEvent('k-up', 'B', `${id} is back up`);
+    const oldRules = before.faults[id], newRules = after.faults[id];
+    if (oldRules && newRules && oldRules.length !== newRules.length) {
+      addEvent('k-fault', 'F', newRules.length
+        ? `${id} now has ${plural(newRules.length, 'fault rule')}` : `${id} fault rules cleared`);
+    }
+  }
+
+  const old = new Map(before.partitions.map((p) => [`${p.topic}:${p.partition}`, p]));
+  for (const p of after.partitions) {
+    const name = `${p.topic}:${p.partition}`, was = old.get(name);
+    if (!was) continue;
+    if (was.leader !== p.leader) {
+      addEvent('k-leader', 'L', p.leader
+        ? `${name} leader ${was.leader || 'none'} → ${p.leader} (epoch ${p.leader_epoch})`
+        : `${name} has no leader`);
+    }
+    const lost = was.isr.filter((id) => !p.isr.includes(id));
+    const gained = p.isr.filter((id) => !was.isr.includes(id));
+    if (lost.length) addEvent('k-isr', 'I', `${name} ISR shrank to [${p.isr.join(', ')}], lost ${lost.join(', ')}`);
+    if (gained.length) addEvent('k-isr', 'I', `${name} ISR grew to [${p.isr.join(', ')}], ${gained.join(', ')} caught up`);
+  }
+
+  for (const [name, group] of Object.entries(after.groups)) {
+    const was = before.groups[name];
+    if (!was || was.generation === group.generation) continue;
+    const oldIds = was.members.map((m) => m.member_id), newIds = group.members.map((m) => m.member_id);
+    const joined = newIds.filter((id) => !oldIds.includes(id));
+    const left = oldIds.filter((id) => !newIds.includes(id));
+    let text = `group ${name} rebalanced, generation ${was.generation} → ${group.generation}`;
+    if (joined.length) text += `; joined ${joined.join(', ')}`;
+    if (left.length) text += `; left or expired ${left.join(', ')}`;
+    addEvent('k-group', 'G', text);
+    rebalancedAt[name] = now;
+  }
+}
+
+// Stall detection: remember when each stage value last moved
+
+function track(key, value) {
+  const entry = changes.get(key);
+  // A value seen for the first time has no known last change
+  if (!entry) changes.set(key, { value, at: -Infinity, seen: now });
+  else if (entry.value !== value) changes.set(key, { value, at: now, seen: entry.seen });
+}
+
+function trackPipeline() {
+  for (const [topic, view] of Object.entries(status.pipeline)) {
+    for (const row of [...view.partitions, { ...view.total, partition: 'total' }]) {
+      const base = `${topic}|${row.partition}|`;
+      track(base + 'produced', row.produced);
+      track(base + 'logged', row.logged);
+      track(base + 'committed', row.committed);
+      for (const [name, offset] of Object.entries(row.consumed)) track(base + 'g:' + name, offset);
+    }
+  }
+}
+
+// Records are waiting, the upstream stage moved lately, and the downstream one has not
+// moved for STALL_SECONDS. Returns the seconds stalled, or 0.
+function stalledFor(base, up, down, gap) {
+  // Last known values don't move, so they can't tell a stall either
+  if (!gap || !controllerUp) return 0;
+  const upper = changes.get(base + up), lower = changes.get(base + down);
+  if (!upper || !lower || now - upper.at > 30) return 0;
+  const seconds = now - Math.max(lower.at, lower.seen);
+  return seconds >= STALL_SECONDS ? seconds : 0;
+}
+
+// Broker health strip
+
+function renderHealth() {
+  const alive = new Set(status.alive_brokers);
+  const nodes = [el('div', { class: 'node ' + (controllerUp ? 'up' : 'down') },
+    el('div', { class: 'title' }, el('span', { class: 'dot' }), el('span', { class: 'name' }, 'controller'),
+      el('span', { class: 'spacer', style: 'flex:1' }), el('span', { class: 'state' }, controllerUp ? 'UP' : 'UNREACHABLE')),
+    el('div', { class: 'lines' }, `${alive.size} of ${plural(Object.keys(status.brokers).length, 'broker')} alive`),
+    el('div', { class: 'lines' }, `${plural(Object.keys(status.groups).length, 'consumer group')}`))];
+
+  for (const [id, url] of Object.entries(status.brokers)) {
+    const up = alive.has(id);
+    const rules = status.faults[id];
+    const hosted = status.partitions.filter((p) => id in p.replicas);
+    const leading = status.partitions.filter((p) => p.leader === id).length;
+    const inIsr = hosted.filter((p) => p.isr.includes(id)).length;
+    const unreachable = hosted.filter((p) => p.replicas[id] === null).length;
+    const kind = !up ? 'down' : (rules && rules.length) ? 'faulty' : 'up';
+    nodes.push(el('div', { class: 'node ' + kind, title: url },
+      el('div', { class: 'title' }, el('span', { class: 'dot' }), el('span', { class: 'name' }, id),
+        el('span', { class: 'spacer', style: 'flex:1' }),
+        rules && rules.length ? el('span', { class: 'badge', title: rules.map(formatRule).join('\n') },
+          plural(rules.length, 'fault')) : null,
+        el('span', { class: 'state' }, up ? 'UP' : 'DOWN')),
+      el('div', { class: 'lines' }, `leads ${leading} · `,
+        el('span', { class: inIsr < hosted.length ? 'warn' : null }, `in ISR ${inIsr}/${hosted.length}`)),
+      el('div', { class: 'lines' }, !up && unreachable
+        ? el('span', { class: 'warn' }, 'no heartbeat, not answering')
+        : unreachable ? el('span', { class: 'warn' }, 'alive, but its log is unreachable')
+        : rules === null ? el('span', { class: 'warn' }, 'fault table unreachable') : url)));
+  }
+  $('#health').replaceChildren(...nodes);
+}
+
+// Pipeline
+
+function owners(topic) {
+  const result = {};
+  for (const [name, group] of Object.entries(status.groups)) {
+    if (group.topic !== topic) continue;
+    result[name] = {};
+    for (const member of group.members) {
+      for (const partition of member.assignment) result[name][partition] = member.member_id;
+    }
+  }
+  return result;
+}
+
+function gapCell(value, words, seconds, title) {
+  const stalled = seconds > 0;
+  if (stalled) title += `; the next stage has not moved for ${Math.round(seconds)} s`;
+  return el('div', { class: 'g' + (stalled ? ' stalled' : value === 0 ? ' zero' : ''), title },
+    stalled ? '⚠' : '→', el('b', {}, fmt(value)), words);
+}
+
+function stallTag(seconds) {
+  return seconds ? el('span', { class: 'tag' }, `stalled ${Math.round(seconds)} s`) : null;
+}
+
+function renderPipeline() {
+  const parts = [];
+  for (const [topic, view] of Object.entries(status.pipeline)) {
+    const routes = new Map(status.partitions.filter((p) => p.topic === topic).map((p) => [p.partition, p]));
+    const groupOwners = owners(topic);
+    const names = Object.keys(view.total.consumed).sort();
+    const grid = el('div', { class: 'pipe' },
+      el('div', { class: 'colhead' }, el('b', {}, topic), 'partition'),
+      el('div', { class: 'colhead' }, el('b', {}, 'produced'), 'sent by producers'),
+      el('div', { class: 'colhead gaphead' }, 'not yet logged'),
+      el('div', { class: 'colhead' }, el('b', {}, 'logged'), 'leader log end'),
+      el('div', { class: 'colhead gaphead' }, 'not yet committed'),
+      el('div', { class: 'colhead' }, el('b', {}, 'committed'), 'high watermark'),
+      el('div', { class: 'colhead gaphead' }, 'consumer lag'),
+      el('div', { class: 'colhead' }, el('b', {}, 'consumed'), names.length ? 'group committed offset' : 'no consumer group'));
+
+    const rows = [{ ...view.total, partition: 'total' }, ...view.partitions];
+    for (const row of rows) {
+      const isTotal = row.partition === 'total';
+      const base = `${topic}|${row.partition}|`;
+      const route = routes.get(row.partition);
+      const noLeader = route && !route.leader;
+      const notLogged = stalledFor(base, 'produced', 'logged', row.lag.not_logged);
+      const uncommitted = stalledFor(base, 'logged', 'committed', row.lag.uncommitted);
+      const consumerStall = Object.fromEntries(names.map((name) =>
+        [name, stalledFor(base, 'committed', 'g:' + name, row.lag.consumer[name])]));
+
+      const consumed = names.length ? names.map((name) => {
+        const unowned = !isTotal && groupOwners[name][row.partition] === undefined;
+        return el('div', { class: 'grp' + (consumerStall[name] ? ' stalled' : '') }, el('span', { class: 'v' }, fmt(row.consumed[name])),
+          el('span', { class: 'small' }, name),
+          unowned ? el('span', { class: 'tag warn', title: 'no live member owns this partition' }, 'no owner')
+            : stallTag(consumerStall[name]));
+      }) : [el('div', { class: 'v' }, '–')];
+      if (row.polled != null) {
+        consumed.push(el('div', { class: 'small', title: 'records returned by poll() to all consumers, redeliveries included' },
+          isTotal ? `polled ${fmt(row.polled)} incl. redeliveries` : `polled ${fmt(row.polled)}`));
+      }
+
+      const cls = isTotal ? '' : ' partrow';
+      grid.append(
+        el('div', { class: 'rowline' }),
+        el('div', { class: 'label' + (isTotal ? ' total' : '') }, isTotal ? 'total' : `${topic}:${row.partition}`),
+        el('div', { class: 'stage produced' + cls, title: row.produced == null ? 'no producer reports stats for this topic' : null },
+          el('div', { class: 'v' }, fmt(row.produced))),
+        el('div', { class: 'gap' + cls }, row.lag.not_logged == null ? '–' :
+          gapCell(row.lag.not_logged, 'not logged', notLogged, 'sent but not in the leader log: in flight, retrying or failed')),
+        el('div', { class: 'stage logged' + cls + (notLogged ? ' stalled' : '') },
+          el('div', { class: 'v' }, fmt(row.logged)), noLeader ? el('div', { class: 'tag' }, 'no leader') : stallTag(notLogged)),
+        el('div', { class: 'gap' + cls }, row.lag.uncommitted == null ? '–' :
+          gapCell(row.lag.uncommitted, 'uncommitted', uncommitted, 'in the leader log, not yet on every ISR replica')),
+        el('div', { class: 'stage committed' + cls + (uncommitted ? ' stalled' : '') },
+          el('div', { class: 'v' }, fmt(row.committed)), noLeader ? el('div', { class: 'tag' }, 'no leader') : stallTag(uncommitted)),
+        el('div', { class: 'gap' + cls }, names.length ? names.map((name) =>
+          row.lag.consumer[name] == null ? el('div', {}, '–') :
+            gapCell(row.lag.consumer[name], 'lag', consumerStall[name], `committed but not yet consumed by ${name}`)) : '–'),
+        el('div', { class: 'stage consumed' + cls }, consumed));
+      grid.append(flowBar(row, names));
+    }
+    parts.push(grid);
+  }
+  if (!parts.length) parts.push(el('div', { class: 'small' }, 'no topics'));
+  $('#pipeline').replaceChildren(...parts);
+}
+
+// A thin bar of where the records of a row are: consumed by the slowest group,
+// committed but not consumed, logged but not committed, produced but not logged
+function flowBar(row, names) {
+  const produced = row.produced ?? 0, logged = row.logged ?? 0, committed = row.committed ?? 0;
+  const scale = Math.max(1, produced, logged);
+  const consumed = names.length ? Math.min(...names.map((name) => row.consumed[name] ?? 0)) : 0;
+  const pieces = [
+    ['consumed', Math.min(consumed, committed)],
+    ['committed', committed - Math.min(consumed, committed)],
+    ['logged', logged - committed],
+    ['produced', produced - logged],
+  ];
+  return el('div', { class: 'flow', 'aria-hidden': 'true' }, pieces.filter(([, n]) => n > 0).map(([stage, n]) =>
+    el('span', { style: `width:${100 * n / scale}%;background:var(--${stage})`, title: `${stage}: ${fmt(n)}` })));
+}
+
+// Throughput chart
+
+function recordSample() {
+  const topics = {};
+  if (controllerUp) {
+    for (const [topic, view] of Object.entries(status.pipeline)) {
+      const total = view.total;
+      topics[topic] = { produced: total.produced, logged: total.logged, committed: total.committed,
+                        consumed: { ...total.consumed } };
+    }
+  }
+  history.push({ t: now, topics: controllerUp ? topics : null });
+  while (history.length && history[0].t < now - HISTORY_SECONDS - RATE_WINDOW_SECONDS) history.shift();
+}
+
+function chartSeries(topic) {
+  const series = [
+    { key: 'produced', label: 'produced', cls: 'produced', pick: (s) => s.produced },
+    { key: 'committed', label: 'committed', cls: 'committed', pick: (s) => s.committed },
+  ];
+  const names = new Set();
+  for (const s of history) {
+    if (s.topics && s.topics[topic]) Object.keys(s.topics[topic].consumed).forEach((n) => names.add(n));
+  }
+  for (const name of [...names].sort()) {
+    if (!(name in groupDash)) groupDash[name] = DASHES[Object.keys(groupDash).length % DASHES.length];
+    series.push({ key: 'g:' + name, label: `consumed (${name})`, cls: 'consumed', dash: groupDash[name],
+                  pick: (s) => s.consumed[name] });
+  }
+  for (const line of series) {
+    const points = history.map((s) => {
+      const value = s.topics && s.topics[topic] ? line.pick(s.topics[topic]) : null;
+      return { t: s.t, v: value ?? null };
+    });
+    line.points = chartMode === 'rate' ? rates(points) : points;
+  }
+  return series;
+}
+
+function rates(points) {
+  return points.map((p, i) => {
+    if (p.v == null || i === 0) return { t: p.t, v: null };
+    let j = i - 1;
+    if (points[j].v == null) return { t: p.t, v: null };
+    while (j > 0 && points[j - 1].v != null && p.t - points[j - 1].t <= RATE_WINDOW_SECONDS) j--;
+    const dt = p.t - points[j].t;
+    return { t: p.t, v: dt > 0 ? Math.max(0, (p.v - points[j].v) / dt) : null };
+  });
+}
+
+function niceStep(max) {
+  const raw = max / 4, power = 10 ** Math.floor(Math.log10(raw));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * power >= raw) return m * power;
+  return 10 * power;
+}
+
+function renderChart() {
+  const svg = $('#chartSvg');
+  const topic = $('#chartTopic').value;
+  const width = Math.max(320, svg.clientWidth || 800), height = 260;
+  const left = 56, right = 150, top = 26, bottom = 24;
+  const plotW = width - left - right, plotH = height - top - bottom;
+  const start = now - HISTORY_SECONDS;
+  const x = (t) => left + (t - start) / HISTORY_SECONDS * plotW;
+  const series = topic ? chartSeries(topic) : [];
+  const values = series.flatMap((s) => s.points.filter((p) => p.t >= start && p.v != null).map((p) => p.v));
+  // Rates start at zero. Totals only grow, so their axis covers the visible range,
+  // which keeps a flat line next to a rising one easy to see.
+  let low = 0, high = Math.max(chartMode === 'rate' ? 5 : 10, ...values);
+  if (chartMode === 'total' && values.length) {
+    low = Math.min(...values);
+    high = Math.max(low + 10, high);
+  }
+  const step = niceStep(high - low);
+  const min = step * Math.floor(low / step), max = step * Math.ceil(high / step);
+  const y = (v) => top + plotH - (v - min) / (max - min) * plotH;
+  const parts = [];
+
+  // Grid and axes
+  for (let v = min; v <= max + 1e-9; v += step) {
+    parts.push(`<line class="${v === min ? 'baseline' : 'gridline'}" x1="${left}" x2="${left + plotW}" y1="${y(v)}" y2="${y(v)}"/>`,
+      `<text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`);
+  }
+  for (let ago = HISTORY_SECONDS; ago >= 0; ago -= 30) {
+    parts.push(`<text x="${x(now - ago)}" y="${height - 6}" text-anchor="middle">${ago ? `−${ago} s` : 'now'}</text>`);
+  }
+  parts.push(`<text x="${left}" y="12">${chartMode === 'rate' ? 'records per second' : 'records (cumulative)'}</text>`);
+
+  // Event markers, one line per refresh with the glyphs of its events stacked
+  const byTime = new Map();
+  for (const event of events) {
+    if (event.t < start) continue;
+    if (!byTime.has(event.t)) byTime.set(event.t, []);
+    byTime.get(event.t).push(event);
+  }
+  for (const [t, list] of byTime) {
+    const kinds = [...new Map(list.map((e) => [e.glyph + e.kind, e])).values()];
+    const mx = x(t);
+    parts.push(`<g class="marker"><line class="${kinds[0].kind}" x1="${mx}" x2="${mx}" y1="${top - 4}" y2="${top + plotH}"/>`);
+    kinds.slice(0, 4).forEach((e, i) => {
+      const gy = top + i * 15;
+      parts.push(`<rect class="${e.kind}" x="${mx - 7}" y="${gy}" width="14" height="13" rx="2"/>`,
+        `<text x="${mx}" y="${gy + 10}" text-anchor="middle">${e.glyph}</text>`);
+    });
+    parts.push('</g>');
+  }
+
+  // Lines, broken where the controller was unreachable. Drawn in reverse so produced
+  // and committed stay visible on top of the consumed lines they usually overlap.
+  const ends = [];
+  for (const line of [...series].reverse()) {
+    let d = '', pen = false, last = null;
+    for (const p of line.points) {
+      if (p.t < start || p.v == null) { pen = false; continue; }
+      d += `${pen ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`;
+      pen = true;
+      last = p;
+    }
+    if (!d) continue;
+    parts.push(`<path class="series ${line.cls}" d="${d}"${line.dash ? ` stroke-dasharray="${line.dash}"` : ''}/>`);
+    ends.push({ line, y: y(last.v), v: last.v, x: x(last.t) });
+  }
+
+  // Direct labels at the line ends, pushed apart so they don't overlap
+  ends.sort((a, b) => a.y - b.y);
+  ends.forEach((end, i) => { end.ly = i ? Math.max(end.y, ends[i - 1].ly + 14) : end.y; });
+  for (let i = ends.length - 1; i >= 0; i--) {
+    const limit = i === ends.length - 1 ? top + plotH - 4 : ends[i + 1].ly - 14;
+    ends[i].ly = Math.min(ends[i].ly, limit);
+  }
+  for (const end of ends) {
+    const ly = end.ly;
+    const unit = chartMode === 'rate' ? '/s' : '';
+    parts.push(`<circle class="${end.line.cls}" cx="${end.x}" cy="${end.y}" r="3"/>`,
+      `<text class="endlabel" x="${left + plotW + 8}" y="${ly + 4}">${esc(end.line.label)} ${fmt(end.v)}${unit}</text>`);
+  }
+  if (!ends.length) {
+    parts.push(`<text class="empty" x="${left + plotW / 2}" y="${top + plotH / 2}" text-anchor="middle">collecting samples…</text>`);
+  }
+
+  // Crosshair at the hovered sample
+  const tip = $('#tooltip');
+  if (hoverX != null && hoverX >= left && hoverX <= left + plotW && history.length) {
+    const t = start + (hoverX - left) / plotW * HISTORY_SECONDS;
+    const sample = history.reduce((best, s) => Math.abs(s.t - t) < Math.abs(best.t - t) ? s : best);
+    const index = history.indexOf(sample);
+    const sx = x(sample.t);
+    parts.push(`<line class="crosshair" x1="${sx}" x2="${sx}" y1="${top}" y2="${top + plotH}"/>`);
+    const rowsHtml = series.map((line) => {
+      const p = line.points[index];
+      if (p && p.v != null) parts.push(`<circle class="${line.cls}" cx="${sx}" cy="${y(p.v)}" r="4" stroke="var(--panel)" stroke-width="2"/>`);
+      const swatch = `<span class="swatch" style="background:var(--${line.cls})"></span>`;
+      return `<div class="row"><span>${swatch}${esc(line.label)}</span><b>${p && p.v != null ? fmt(p.v) : '–'}</b></div>`;
+    }).join('');
+    const near = events.filter((e) => Math.abs(e.t - sample.t) < 1.5).map((e) =>
+      `<div><span class="tag-k ${e.kind}">${e.glyph}</span>${esc(e.text)}</div>`).join('');
+    tip.innerHTML = `<div class="small">${clock(sample.t)} · ${Math.round(now - sample.t)} s ago</div>${rowsHtml}${near}`;
+    tip.style.display = 'block';
+    const box = $('#chart').getBoundingClientRect();
+    const flip = sx > width / 2;
+    tip.style.left = flip ? '' : `${(sx / width) * box.width + 12}px`;
+    tip.style.right = flip ? `${box.width - (sx / width) * box.width + 12}px` : '';
+    tip.style.top = `${top}px`;
+  } else {
+    tip.style.display = 'none';
+  }
+
+  parts.push(`<rect class="hit" x="${left}" y="${top}" width="${plotW}" height="${plotH}"/>`);
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.innerHTML = parts.join('');
+
+  $('#chartLegend').innerHTML = series.map((line) =>
+    '<span><svg width="22" height="10" aria-hidden="true" style="vertical-align:middle;margin-right:5px">' +
+    `<line x1="1" x2="21" y1="5" y2="5" style="stroke:var(--${line.cls});stroke-width:2"` +
+    `${line.dash ? ` stroke-dasharray="${line.dash}"` : ''}/></svg>${esc(line.label)}</span>`).join('');
+}
+
+function renderTimeline() {
+  $('#timeline').replaceChildren(...events.slice(-40).reverse().map((e) => el('li', {},
+    el('time', {}, clock(e.t)), el('span', { class: 'tag-k ' + e.kind }, e.glyph), e.text)));
+  if (!events.length) $('#timeline').append(el('li', { class: 'small' }, 'no events yet: leader changes, ISR changes, broker failures and rebalances show up here'));
+}
+
+// Consumer groups
+
+function renderGroups() {
+  const timeout = status.group_session_timeout ?? 3.0;
+  $('#sessionNote').textContent = `members expire ${timeout} s after their last heartbeat`;
+  const committedByPartition = {};
+  for (const [topic, view] of Object.entries(status.pipeline)) {
+    for (const row of view.partitions) committedByPartition[`${topic}:${row.partition}`] = row;
+  }
+
+  const cards = Object.entries(status.groups).sort(([a], [b]) => a.localeCompare(b)).map(([name, group]) => {
+    const since = rebalancedAt[name] != null ? now - rebalancedAt[name] : null;
+    const memberRows = group.members.map((member) => {
+      const age = member.seconds_since_heartbeat;
+      const level = age >= timeout * 0.8 ? 'late' : age >= timeout * 0.5 ? 'warn' : '';
+      return el('tr', { class: level },
+        el('td', {}, member.member_id),
+        el('td', {}, member.assignment.join(', ') || 'none'),
+        el('td', { class: 'r' },
+          el('span', { class: 'meter', title: `session timeout ${timeout} s` },
+            el('span', { style: `width:${Math.min(100, 100 * age / timeout)}%` })),
+          `${age.toFixed(1)} s ago`,
+          level === 'late' ? el('div', { class: 'late-label small' }, 'about to expire') : null));
+    });
+    if (!memberRows.length) memberRows.push(el('tr', {}, el('td', { colspan: 3, class: 'small' }, 'no live members; offsets are kept')));
+
+    const ownerOf = {};
+    group.members.forEach((m) => m.assignment.forEach((p) => { ownerOf[p] = m.member_id; }));
+    const partitionRows = (status.pipeline[group.topic]?.partitions || []).map((row) => {
+      const offset = row.consumed[name], lag = row.lag.consumer[name];
+      const stall = stalledFor(`${group.topic}|${row.partition}|`, 'committed', 'g:' + name, lag);
+      return el('tr', {},
+        el('td', {}, `${group.topic}:${row.partition}`),
+        el('td', {}, ownerOf[row.partition] ?? el('span', { class: 'err' }, 'no owner')),
+        el('td', { class: 'r' }, fmt(offset)),
+        el('td', { class: 'r' }, fmt(row.committed)),
+        el('td', { class: 'r' + (stall ? ' err' : '') }, stall ? `⚠ ${fmt(lag)}` : fmt(lag)));
+    });
+
+    return el('div', { class: 'group' },
+      el('div', { class: 'gtitle' },
+        el('span', { class: 'gname' }, name),
+        el('span', { class: 'small' }, `topic ${group.topic}`),
+        el('span', { class: 'small' }, `generation ${group.generation}`),
+        el('span', { class: 'small' }, plural(group.members.length, 'member')),
+        since != null && since < 15 ? el('span', { class: 'badge info' }, `rebalanced ${Math.round(since)} s ago`) : null),
+      el('div', { class: 'tables' },
+        el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'member'), el('th', {}, 'partitions'),
+          el('th', { class: 'r' }, 'last heartbeat'))), el('tbody', {}, memberRows)),
+        el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'partition'), el('th', {}, 'owner'),
+          el('th', { class: 'r' }, 'committed offset'), el('th', { class: 'r' }, 'high watermark'),
+          el('th', { class: 'r' }, 'lag'))), el('tbody', {}, partitionRows))));
+  });
+  if (!cards.length) cards.push(el('div', { class: 'small' }, 'no consumer groups yet; start a GroupConsumer'));
+  $('#groups').replaceChildren(...cards);
+}
+
+function renderClients() {
+  const rows = status.stats.clients.map((client) => {
+    const total = Object.values(client.counts).reduce((a, b) => a + b, 0);
+    const idle = client.seconds_since_report >= IDLE_CLIENT_SECONDS;
+    return el('tr', { class: idle ? 'idle' : null, title: `${client.client_id} on topic ${client.topic}` },
+      el('td', {}, client.client_id.length > 14 ? client.client_id.slice(0, 12) + '…' : client.client_id),
+      el('td', {}, client.kind),
+      el('td', { class: 'r' }, fmt(total)),
+      el('td', { class: 'r' }, `${client.seconds_since_report.toFixed(1)} s ago`));
+  });
+  if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: 4, class: 'small' }, 'no client reports yet')));
+  $('#clients').replaceChildren(...rows);
+}
+
+function renderPartitions() {
+  const ids = Object.keys(status.brokers);
+  $('#phead').replaceChildren(el('tr', {},
+    el('th', {}, 'partition'), el('th', {}, 'leader'), el('th', {}, 'epoch'),
+    ids.map((id) => el('th', {}, id)), el('th', {}, 'ISR')));
+
+  $('#pbody').replaceChildren(...status.partitions.map((p) => {
+    const logs = Object.values(p.replicas).filter(Boolean);
+    const scale = Math.max(1, ...logs.map((log) => log.last_offset + 1));
+    const cells = ids.map((id) => {
+      if (!(id in p.replicas)) return el('td', {});
+      const log = p.replicas[id];
+      if (log === null) return el('td', { class: 'cell gone' }, el('div', { class: 'nums' }, 'unreachable'));
+      const held = log.last_offset + 1, committed = log.committed_offset + 1;
+      const kind = id === p.leader ? 'leader' : (p.isr.includes(id) ? '' : 'out');
+      return el('td', { class: 'cell ' + kind },
+        el('div', { class: 'nums' }, (id === p.leader ? '★ ' : '') + `${held} / ${committed}`),
+        el('div', { class: 'bar' },
+          el('span', { class: 'held', style: `width:${100 * held / scale}%` }),
+          el('span', { class: 'committed', style: `width:${100 * committed / scale}%` })));
+    });
+    return el('tr', {},
+      el('td', {}, `${p.topic}:${p.partition}`),
+      p.leader ? el('td', {}, p.leader) : el('td', { class: 'noleader' }, 'NONE'),
+      el('td', {}, p.leader_epoch ?? '–'),
+      cells,
+      el('td', {}, p.isr.join(', ') || '–'));
+  }));
+}
+
+function renderFaults() {
+  const ids = Object.keys(status.brokers);
+  $('#faults').replaceChildren(...ids.map((id) => {
+    const rules = status.faults[id];
+    const body = rules == null
+      ? el('div', { class: 'small err' }, 'unreachable')
+      : rules.length === 0
+        ? el('div', { class: 'small' }, 'no rules')
+        : rules.map((rule, index) => el('div', { class: 'rule' }, formatRule(rule),
+            el('button', { class: 'plain', title: 'remove', onclick: () =>
+              setFaults(id, rules.filter((_, i) => i !== index)) }, '×')));
+    return el('div', { class: 'fault' },
+      el('div', { class: 'name' }, el('b', {}, id)),
+      body,
+      rules == null ? null : el('div', { class: 'actions' },
+        el('button', { class: 'danger', title: 'drop all traffic to and from this broker',
+          onclick: () => setFaults(id, [{ action: 'drop', direction: 'out' }, { action: 'drop', direction: 'in' }]) },
+          'Isolate'),
+        el('button', { class: 'plain', disabled: rules.length ? null : '',
+          onclick: () => setFaults(id, []) }, 'Clear')));
+  }));
+}
+
+function fillSelect(select, values) {
+  const current = select.value;
+  if ([...select.options].map((o) => o.value).join() === values.join()) return;
+  select.replaceChildren(...values.map((v) => el('option', {}, v)));
+  if (values.includes(current)) select.value = current;
+}
+
+function render() {
+  document.body.classList.toggle('stale', !controllerUp);
+  renderHealth();
+  renderPipeline();
+  renderGroups();
+  renderClients();
+  renderPartitions();
+  renderFaults();
+  const topics = [...new Set(status.partitions.map((p) => p.topic))];
+  document.querySelectorAll('select.topics').forEach((s) => fillSelect(s, topics));
+  fillSelect($('#faultBroker'), Object.keys(status.brokers));
+  renderChart();
+  renderTimeline();
+}
+
+async function refresh() {
+  const started = performance.now();
+  const number = ++refreshCount;
+  let data;
+  try {
+    data = await api('/api/status');
+  } catch (error) {
+    if (number < shownRefresh) return;
+    $('#banner').textContent = 'cannot reach the dashboard server: ' + error.message;
+    $('#banner').style.display = 'block';
+    return;
+  }
+  if (number < shownRefresh) return;
+  shownRefresh = number;
+  $('#banner').style.display = 'none';
+  now = Date.now() / 1000;
+
+  // Without the controller, keep showing the last known cluster and mark it stale
+  if (data.controller_up !== controllerUp) {
+    addEvent(data.controller_up ? 'k-up' : 'k-broker', 'C',
+      data.controller_up ? 'controller is reachable again' : 'controller is unreachable');
+    controllerUp = data.controller_up;
+  }
+  if (controllerUp) {
+    if (previous) detectEvents(previous, data);
+    previous = data;
+    status = data;
+    trackPipeline();
+    $('#controllerBanner').style.display = 'none';
+  } else {
+    status = status ? { ...status, errors: data.errors } : data;
+    $('#controllerBanner').textContent = `controller unreachable (${data.errors.controller}); ` +
+      'showing the last known state';
+    $('#controllerBanner').style.display = 'block';
+  }
+  recordSample();
+  render();
+  $('#updated').textContent = `updated ${clock(now)} · took ${Math.round(performance.now() - started)} ms`;
+}
+
+function schedule() {
+  clearTimeout(timer);
+  const ms = Number($('#interval').value);
+  if (ms) timer = setTimeout(async () => { await refresh(); schedule(); }, ms);
+}
+
+async function setFaults(broker, rules) {
+  $('#faultOut').textContent = '';
+  try {
+    await api('/api/faults', { broker, rules });
+  } catch (error) {
+    $('#faultOut').replaceChildren(el('span', { class: 'err' }, `${broker}: ${error.message}`));
+  }
+  refresh();
+}
+
+function formData(form) {
+  return Object.fromEntries(new FormData(form).entries());
+}
+
+$('#produceForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const data = formData(event.target);
+  const button = event.target.querySelector('button');
+  button.disabled = true;
+  $('#produceOut').textContent = 'sending…';
+  try {
+    const result = await api('/api/produce', {
+      topic: data.topic, value: data.value, key: data.key || null,
+      partition: data.partition === '' ? null : Number(data.partition),
+      acks: Number(data.acks), count: Number(data.count),
+    });
+    $('#produceOut').textContent = result.acked.map((r) => JSON.stringify(r)).join('\n');
+  } catch (error) {
+    $('#produceOut').replaceChildren(el('span', { class: 'err' }, error.message));
+  } finally {
+    button.disabled = false;
+    refresh();
+  }
+});
+
+$('#readForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const data = formData(event.target);
+  const query = new URLSearchParams(data);
+  try {
+    const result = await api('/api/records?' + query);
+    $('#readOut').textContent =
+      `${result.records.length} record(s); committed up to offset ${result.committed_offset}`;
+    $('#records').replaceChildren(...result.records.map((r) => el('tr', {},
+      el('td', {}, r.offset), el('td', {}, r.key ?? ''), el('td', {}, JSON.stringify(r.value)))));
+  } catch (error) {
+    $('#readOut').replaceChildren(el('span', { class: 'err' }, error.message));
+    $('#records').replaceChildren();
+  }
+});
+
+$('#faultForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const data = formData(event.target);
+  const rule = { action: data.action, direction: data.direction, path: data.path || '*',
+                 probability: Number(data.probability) };
+  if (data.direction === 'out') rule.to = data.to || '*';
+  if (data.action === 'delay') rule.seconds = Number(data.seconds);
+  setFaults(data.broker, [...(status?.faults?.[data.broker] || []), rule]);
+});
+
+function setMode(mode) {
+  chartMode = mode;
+  $('#modeRate').setAttribute('aria-pressed', String(mode === 'rate'));
+  $('#modeTotal').setAttribute('aria-pressed', String(mode === 'total'));
+  if (status) renderChart();
+}
+
+// The hover position is kept in viewBox units so the crosshair survives a refresh
+$('#chartSvg').addEventListener('mousemove', (event) => {
+  const box = event.currentTarget.getBoundingClientRect();
+  const width = Number(event.currentTarget.getAttribute('viewBox')?.split(' ')[2]) || box.width;
+  hoverX = (event.clientX - box.left) / box.width * width;
+  if (status) renderChart();
+});
+$('#chartSvg').addEventListener('mouseleave', () => { hoverX = null; if (status) renderChart(); });
+$('#modeRate').addEventListener('click', () => setMode('rate'));
+$('#modeTotal').addEventListener('click', () => setMode('total'));
+$('#chartTopic').addEventListener('change', () => { if (status) renderChart(); });
+window.addEventListener('resize', () => { if (status) renderChart(); });
+$('#interval').addEventListener('change', schedule);
+refresh().then(schedule);
+</script>
+</body>
+</html>
