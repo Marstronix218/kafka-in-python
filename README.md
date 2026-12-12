@@ -6,7 +6,9 @@ This repository covers project weeks 4 to 15 (see [Progress](#progress)). [REFER
 
 ## Demo video
 
-[Watch the narrated walkthrough (4:25)](docs/demo/eventlog-demo.mp4) · [Download subtitles](docs/demo/eventlog-demo.srt)
+https://github.com/user-attachments/assets/5d258090-d681-476e-bc66-0b25a44d2921
+
+[Download the narrated walkthrough (4:25)](docs/demo/eventlog-demo.mp4?raw=true) · [Download subtitles](docs/demo/eventlog-demo.srt?raw=true)
 
 The demo follows one order through the dashboard and terminal. It shows how the order key selects a partition, how a producer retry avoids a duplicate record, and how a consumer group resumes from its committed offset. It also isolates a broker to show leader failover, continued writes, and replica catch-up.
 
