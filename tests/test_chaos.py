@@ -2,9 +2,11 @@
 
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -215,6 +217,34 @@ class CrashDetectionTests(unittest.TestCase):
         self.assertEqual([('c1', 3), ('b1', 1)],
                          [(name, process.returncode) for name, process in test.crashed])
         self.assertTrue(all(cluster.running(name) for name in ('b1', 'c1', 'c2')))
+
+
+class TimelineTests(unittest.TestCase):
+    """chaos.json, which the dashboard's chaos panel shows."""
+
+    def test_log_lines_phases_and_checks_are_published(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        test = ChaosTest(10, 5, 2, 1.0, work_dir=temporary.name)
+        test.started = time.monotonic()
+        fault = {'kind': 'drop', 'start': 1.0, 'end': 2.0, 'target': 'b1', 'description': 'x'}
+        test.plan = [fault]
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            test.set_phase('chaos')
+            test.log('START drop: x', 'start', fault)
+            test.log('status line', record=False)
+            test.log('a note')
+        test.checks = [{'name': 'no acknowledged record lost', 'ok': True}]
+        test.set_phase('passed')
+
+        state = json.loads((Path(temporary.name) / 'chaos.json').read_text())
+        self.assertEqual(('passed', 5, 10, [fault]),
+                         (state['phase'], state['seed'], state['duration'], state['plan']))
+        self.assertEqual([('start', 'drop', 'START drop: x'), ('note', None, 'a note')],
+                         [(e['kind'], e['fault'], e['text']) for e in state['events']])
+        self.assertEqual(test.checks, state['checks'])
+        self.assertAlmostEqual(time.time(), state['started_at'], delta=5)
 
 
 class ErrorReasonTests(unittest.TestCase):

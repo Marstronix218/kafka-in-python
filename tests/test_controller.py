@@ -152,6 +152,59 @@ class ControllerStateTests(unittest.TestCase):
                 else:
                     self.assertIsNone(route)
 
+    def test_election_record_explains_each_election(self):
+        state = ControllerState(CONFIG, heartbeat_timeout=0.05)
+        for broker_id in CONFIG['brokers']:
+            state.heartbeat(broker_id)
+        first = state.route('orders', 0)['election']
+        self.assertEqual(('first', None, 'b1', 0),
+                         (first['rule'], first['previous_leader'], first['elected'],
+                          first['leader_epoch']))
+        self.assertEqual(['b1', 'b2', 'b3'], first['candidates'])
+        self.assertEqual(0.05, first['heartbeat_timeout'])
+
+        # A route that elects nobody keeps the same record
+        self.assertEqual(first, state.route('orders', 0)['election'])
+
+        # b1 goes silent and b2 is out of the ISR, so b3 is elected
+        state.alter_isr('orders', 0, 'b1', 0, ['b1', 'b3'])
+        time.sleep(0.06)
+        state.heartbeat('b2')
+        state.heartbeat('b3')
+        election = state.route('orders', 0)['election']
+        self.assertEqual(('clean', 'b1', 'b3', 1),
+                         (election['rule'], election['previous_leader'], election['elected'],
+                          election['leader_epoch']))
+        self.assertEqual(['b1', 'b3'], election['isr_before'])
+        self.assertEqual(['b2', 'b3'], election['alive_replicas'])
+        self.assertEqual(['b3'], election['candidates'])
+        self.assertGreater(election['previous_silent_for'], 0.05)
+
+    def test_unclean_election_record(self):
+        state = ControllerState(CONFIG, heartbeat_timeout=0.05, unclean_leader_election=True)
+        for broker_id in CONFIG['brokers']:
+            state.heartbeat(broker_id)
+        state.route('orders', 0)
+        state.alter_isr('orders', 0, 'b1', 0, ['b1'])
+        time.sleep(0.06)
+        state.heartbeat('b2')
+        election = state.route('orders', 0)['election']
+        self.assertEqual(('unclean', 'b2', [], ['b1']),
+                         (election['rule'], election['elected'], election['candidates'],
+                          election['isr_before']))
+
+    def test_health_reports_heartbeat_ages(self):
+        state = ControllerState(CONFIG, heartbeat_timeout=0.05)
+        state.heartbeat('b1')
+        time.sleep(0.06)
+        state.heartbeat('b2')
+        health = state.health()
+        self.assertEqual(['b2'], health['alive_brokers'])
+        self.assertEqual(0.05, health['heartbeat_timeout'])
+        self.assertGreater(health['heartbeat_age']['b1'], 0.05)
+        self.assertLess(health['heartbeat_age']['b2'], 0.05)
+        self.assertIsNone(health['heartbeat_age']['b3'])
+
     def test_unknown_broker_heartbeat_raises(self):
         state = ControllerState(CONFIG)
         with self.assertRaises(KeyError):

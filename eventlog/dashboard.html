@@ -18,7 +18,7 @@
       --bg: #14171c; --panel: #1c2027; --ink: #e4e7ec; --muted: #949cab; --line: #2c323c;
       --grid: #262b33; --axis: #474d57;
       --up: #3fb871; --down: #e5675a; --warn: #d9a441; --accent: #6b9cf0;
-      --produced: #e76624; --logged: #1757ac; --committed: #338ced; --consumed: #00a888;
+      --produced: #e76624; --logged: #9ec5f8; --committed: #338ced; --consumed: #00a888;
     }
   }
   * { box-sizing: border-box; }
@@ -56,6 +56,12 @@
   .node.faulty { border-left-color: var(--warn); }
   .node .lines { font-size: 12px; color: var(--muted); margin-top: 4px; }
   .node .lines .warn { color: var(--warn); font-weight: 600; }
+  .node .lines .dead { color: var(--down); font-weight: 600; }
+  /* Heartbeat age against the controller's timeout: full bar = declared dead */
+  .hb { position: relative; height: 5px; border-radius: 3px; background: var(--line); margin-top: 4px; overflow: hidden; }
+  .hb span { position: absolute; inset: 0 auto 0 0; background: var(--up); border-radius: 3px; transition: width .3s; }
+  .hb.late span { background: var(--warn); } .hb.dead span { background: var(--down); }
+  td.why { text-decoration: underline dotted; cursor: help; }
 
   /* Pipeline */
   .pipe { display: grid; grid-template-columns: 88px repeat(3, minmax(76px, 1fr) minmax(92px, 1fr)) minmax(210px, 1.6fr); align-items: stretch; column-gap: 4px; }
@@ -73,15 +79,14 @@
   .stage.logged { border-left-color: var(--logged); }
   .stage.committed { border-left-color: var(--committed); }
   .stage.consumed { border-left-color: var(--consumed); }
-  .stage.stalled { background: color-mix(in srgb, var(--down) 12%, transparent); outline: 1px solid var(--down); }
   .stage .grp { display: flex; align-items: baseline; gap: 6px; height: 24px; }
   .stage .tag { font-size: 11px; font-weight: 600; color: var(--down); white-space: nowrap; }
-  .stage .grp.stalled { background: color-mix(in srgb, var(--down) 12%, transparent); border-radius: 3px; margin: 0 -4px; padding: 0 4px; }
   .stage .tag.warn { color: var(--warn); }
   .gap { display: flex; flex-direction: column; align-items: center; padding: 7px 4px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
   .gap .g { white-space: nowrap; height: 24px; display: flex; align-items: center; gap: 3px; }
   .gap .g b { font-size: 14px; color: var(--ink); font-weight: 600; }
-  .gap .g.zero b { color: var(--muted); font-weight: 400; }
+  .gap .g.zero { color: var(--axis); }
+  .gap .g .secs { font-weight: 400; }
   .gap .g.stalled { color: var(--down); background: color-mix(in srgb, var(--down) 12%, transparent); border-radius: 10px; padding: 0 8px; font-weight: 600; }
   .gap .g.stalled b { color: var(--down); }
   .flow { grid-column: 2 / -1; display: flex; height: 5px; border-radius: 3px; overflow: hidden; background: var(--grid); margin: 2px 0 8px; gap: 2px; }
@@ -172,10 +177,38 @@
   .fault:first-of-type { border-top: 0; }
   .rule { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: ui-monospace, monospace; font-size: 12px; padding: 2px 0; }
   .rule button { padding: 0 6px; }
+  .scenario { display: grid; gap: 8px; margin-top: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .scenario p { margin: 0; }
+  .scenario .watch { color: var(--ink); }
+  .scenario .watch::before { content: 'Watch: '; font-weight: 600; }
+  [hidden] { display: none !important; }
+  details.custom { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+  details.custom summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  details.custom form { display: grid; gap: 8px; margin-top: 8px; }
+  #rulePreview { margin: 0; color: var(--ink); }
+  .cmd { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+  .cmd code { flex: 1; font-family: ui-monospace, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; overflow-x: auto; white-space: nowrap; }
+  .cmd button { padding: 2px 8px; font-size: 12px; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .banner { display: none; padding: 8px 24px; color: #fff; }
   #banner { background: var(--down); }
   #controllerBanner { background: var(--warn); }
+  /* Chaos test panel: the fault plan as bars on the run's time axis, then its events */
+  .badge.ok { background: var(--up); }
+  .gantt { position: relative; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--grid) calc(10% - 1px) 10%); }
+  .gantt .bar-f { position: absolute; height: 16px; border-radius: 3px; font-size: 10px; line-height: 16px; color: #fff; padding: 0 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .35; }
+  .gantt .bar-f.past { opacity: .8; }
+  .gantt .bar-f.active { opacity: 1; box-shadow: 0 0 0 2px var(--ink); }
+  .g-net { background: var(--warn); } .g-partition { background: var(--accent); }
+  .g-kill-broker { background: var(--down); } .g-kill-consumer { background: var(--muted); }
+  .gantt .nowline { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  .gaxis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  #chaosEvents { margin: 10px 0 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; border-top: 1px solid var(--line); }
+  #chaosEvents li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  #chaosEvents time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
+  .tag-k.c-start { background: var(--down); } .tag-k.c-end { background: var(--up); } .tag-k.c-note { background: var(--muted); }
+  #chaosChecks { margin-top: 10px; font-size: 13px; }
+  #chaosChecks .pass { color: var(--up); font-weight: 700; } #chaosChecks .fail { color: var(--down); font-weight: 700; }
   /* Last known state while the controller is unreachable */
   .stale #pipeline, .stale #groups, .stale #pbody, .stale .node + .node { opacity: .5; }
 </style>
@@ -202,6 +235,25 @@
 
 <main>
   <div class="col">
+    <section id="chaosPanel" hidden>
+      <div class="head">
+        <h2>Chaos test</h2>
+        <span class="badge" id="chaosPhase"></span>
+        <span class="small num" id="chaosMeta"></span>
+      </div>
+      <div class="gantt" id="chaosGantt" aria-label="planned faults over the run"></div>
+      <div class="gaxis"><span>0 s</span><span id="chaosEnd"></span></div>
+      <div class="legend">
+        <span><span class="swatch g-net"></span>delay, drop, duplicate, lost replies</span>
+        <span><span class="swatch g-partition"></span>network partition</span>
+        <span><span class="swatch g-kill-broker"></span>broker killed</span>
+        <span><span class="swatch g-kill-consumer"></span>consumer killed</span>
+        <span>faded = not started yet, outlined = active, black line = now; hover a bar for details</span>
+      </div>
+      <div id="chaosChecks"></div>
+      <ul id="chaosEvents" aria-label="chaos test events"></ul>
+    </section>
+
     <section>
       <div class="head">
         <h2>Pipeline</h2>
@@ -213,7 +265,8 @@
         <span><span class="swatch" style="background:var(--logged)"></span>logged: leader's log end</span>
         <span><span class="swatch" style="background:var(--committed)"></span>committed: high watermark</span>
         <span><span class="swatch" style="background:var(--consumed)"></span>consumed: group's committed offset</span>
-        <span><b style="color:var(--down)">red</b> = waiting records and the next stage has not moved for 3 s</span>
+        <span>bar under each row: share of its records at each stage, from consumed on the left to produced but not yet logged on the right</span>
+        <span><b style="color:var(--down)">⚠ red</b> = records are waiting and the next stage has not moved for 3 s; – = none waiting</span>
       </div>
     </section>
 
@@ -261,7 +314,7 @@
         Each replica cell shows <b>records held / committed</b> in that broker's own log.
         <span class="swatch" style="background:var(--committed)"></span>committed,
         <span class="swatch" style="background:var(--held)"></span>held but not yet committed.
-        ★ = leader. Orange = alive but outside the ISR.
+        ★ = leader. Orange = alive but outside the ISR. Hover a leader to see why it was elected.
       </div>
     </section>
 
@@ -302,28 +355,50 @@
 
     <section>
       <h2>Fault injection</h2>
-      <div id="faults"></div>
-      <form id="faultForm" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+      <form id="scenarioForm" class="scenario">
+        <label>scenario <select name="scenario" id="scenario"></select></label>
         <div class="row">
-          <label>broker <select name="broker" id="faultBroker"></select></label>
-          <label>action
-            <select name="action">
-              <option>drop</option><option>drop_response</option><option>delay</option><option>duplicate</option>
-            </select>
-          </label>
-          <label>direction <select name="direction"><option>out</option><option>in</option></select></label>
+          <label data-param="a"><span id="scenarioALabel">broker</span> <select name="a" id="scenarioA"></select></label>
+          <label data-param="b">and broker <select name="b" id="scenarioB"></select></label>
+          <label data-param="probability">share of requests <input name="probability" type="number" min="0.05" max="1" step="0.05" value="0.3"></label>
+          <label data-param="seconds">delay, seconds <input name="seconds" type="number" min="0.05" max="60" step="0.05" value="1.5"></label>
         </div>
-        <div class="row">
-          <label>to <input name="to" value="*" title="broker id, controller, or * (outgoing only)"></label>
-          <label>path <input name="path" value="*" title="/replicate, /produce, … or *"></label>
+        <p class="small" id="scenarioWhat"></p>
+        <p class="small watch" id="scenarioWatch"></p>
+        <div class="actions">
+          <button>Apply</button>
+          <button type="button" class="plain" id="clearAllFaults">Clear all faults</button>
         </div>
-        <div class="row">
-          <label>probability <input name="probability" type="number" min="0" max="1" step="0.05" value="1"></label>
-          <label>seconds <input name="seconds" type="number" min="0" step="0.05" value="0" title="delay rules only"></label>
-        </div>
-        <div class="actions"><button>Add rule</button></div>
       </form>
       <div id="faultOut" class="out"></div>
+      <div id="faults"></div>
+      <details class="custom">
+        <summary>Custom rule</summary>
+        <form id="faultForm">
+          <div class="row">
+            <label>broker <select name="broker" id="faultBroker"></select></label>
+            <label>action
+              <select name="action">
+                <option value="drop">drop</option><option value="drop_response">drop reply</option>
+                <option value="delay">delay</option><option value="duplicate">duplicate</option>
+              </select>
+            </label>
+            <label>direction
+              <select name="direction"><option value="out">sends (out)</option><option value="in">receives (in)</option></select>
+            </label>
+          </div>
+          <div class="row">
+            <label id="faultToField">to <select name="to" id="faultTo"></select></label>
+            <label>path <select name="path" id="faultPath"></select></label>
+          </div>
+          <div class="row">
+            <label>probability <input name="probability" type="number" min="0" max="1" step="0.05" value="1"></label>
+            <label id="faultSecondsField">seconds <input name="seconds" type="number" min="0.05" max="60" step="0.05" value="0.5"></label>
+          </div>
+          <p class="small" id="rulePreview"></p>
+          <div class="actions"><button>Add rule</button></div>
+        </form>
+      </details>
     </section>
 
     <section>
@@ -411,6 +486,28 @@ function formatRule(rule) {
   return text;
 }
 
+// A rule in words, e.g. "b1 drops 30% of the /replicate requests it sends to b2"
+function describeRule(broker, rule) {
+  const share = rule.probability >= 1 ? 'all' : `${Math.round(rule.probability * 100)}% of the`;
+  const what = `${share} ${rule.path === '*' ? '' : rule.path + ' '}requests`;
+  const to = rule.to === '*' ? 'anyone' : rule.to === 'controller' ? 'the controller' : rule.to;
+  const s = rule.seconds;
+  if (rule.direction === 'out') {
+    return {
+      drop: `${broker} drops ${what} it sends to ${to}: they never arrive`,
+      drop_response: `${to} handles ${what} ${broker} sends it, but ${broker} never gets the reply`,
+      delay: `${broker} holds ${what} it sends to ${to} for ${s} s before sending them`,
+      duplicate: `${broker} sends ${what} it sends to ${to} twice`,
+    }[rule.action];
+  }
+  return {
+    drop: `${broker} ignores ${what} it receives`,
+    drop_response: `${broker} handles ${what} it receives, but the reply is lost`,
+    delay: `${broker} waits ${s} s before handling ${what} it receives`,
+    duplicate: `${broker} handles ${what} it receives twice`,
+  }[rule.action];
+}
+
 // Events: compare each new status with the last one
 
 function addEvent(kind, glyph, text) {
@@ -421,7 +518,12 @@ function addEvent(kind, glyph, text) {
 function detectEvents(before, after) {
   const wasAlive = new Set(before.alive_brokers), isAlive = new Set(after.alive_brokers);
   for (const id of Object.keys(after.brokers)) {
-    if (wasAlive.has(id) && !isAlive.has(id)) addEvent('k-broker', 'B', `${id} is down (no heartbeat)`);
+    if (wasAlive.has(id) && !isAlive.has(id)) {
+      const age = after.heartbeat_age?.[id], timeout = after.heartbeat_timeout;
+      addEvent('k-broker', 'B', age != null && timeout != null
+        ? `${id} is down: no heartbeat for ${age.toFixed(1)} s, timeout ${timeout} s`
+        : `${id} is down (no heartbeat)`);
+    }
     if (!wasAlive.has(id) && isAlive.has(id)) addEvent('k-up', 'B', `${id} is back up`);
     const oldRules = before.faults[id], newRules = after.faults[id];
     if (oldRules && newRules && oldRules.length !== newRules.length) {
@@ -434,11 +536,7 @@ function detectEvents(before, after) {
   for (const p of after.partitions) {
     const name = `${p.topic}:${p.partition}`, was = old.get(name);
     if (!was) continue;
-    if (was.leader !== p.leader) {
-      addEvent('k-leader', 'L', p.leader
-        ? `${name} leader ${was.leader || 'none'} → ${p.leader} (epoch ${p.leader_epoch})`
-        : `${name} has no leader`);
-    }
+    if (was.leader !== p.leader) addEvent('k-leader', 'L', leaderChangeText(name, was, p));
     const lost = was.isr.filter((id) => !p.isr.includes(id));
     const gained = p.isr.filter((id) => !was.isr.includes(id));
     if (lost.length) addEvent('k-isr', 'I', `${name} ISR shrank to [${p.isr.join(', ')}], lost ${lost.join(', ')}`);
@@ -459,6 +557,40 @@ function detectEvents(before, after) {
   }
 }
 
+// Why a leader was elected, from the controller's election record
+
+function idList(ids) {
+  return `[${ids.join(', ')}]`;
+}
+
+function electionReason(e) {
+  const silent = e.previous_leader == null ? null
+    : e.previous_silent_for == null ? `${e.previous_leader} never sent a heartbeat`
+    : `${e.previous_leader} silent ${e.previous_silent_for.toFixed(1)} s > ${e.heartbeat_timeout} s timeout`;
+  const outside = e.alive_replicas.filter((id) => !e.isr_before.includes(id));
+  const skipped = outside.length ? `; ${outside.join(', ')} alive but outside the ISR, skipped` : '';
+  if (e.rule === 'unclean') {
+    return `${silent ? silent + '; ' : ''}no ISR member of ${idList(e.isr_before)} alive, so unclean ` +
+      `election picked ${e.elected} from live replicas ${idList(e.alive_replicas)} and reset the ISR; ` +
+      'committed records it lacks are lost';
+  }
+  const pick = `live ISR ${idList(e.candidates)}, ${e.elected} is first in replica order${skipped}`;
+  return e.rule === 'first' ? `first election: ${pick}` : `${silent}; ${pick}`;
+}
+
+// The current election record, if it belongs to the leader and epoch shown
+function currentElection(p) {
+  const e = p.election;
+  return e && p.leader === e.elected && p.leader_epoch === e.leader_epoch ? e : null;
+}
+
+function leaderChangeText(name, was, p) {
+  if (!p.leader) return `${name} has no leader: ${p.unavailable || 'no replica can lead'}`;
+  const text = `${name} leader ${was.leader || 'none'} → ${p.leader} (epoch ${p.leader_epoch})`;
+  const e = currentElection(p);
+  return e ? `${text}: ${electionReason(e)}` : text;
+}
+
 // Stall detection: remember when each stage value last moved
 
 function track(key, value) {
@@ -476,22 +608,44 @@ function trackPipeline() {
       track(base + 'logged', row.logged);
       track(base + 'committed', row.committed);
       for (const [name, offset] of Object.entries(row.consumed)) track(base + 'g:' + name, offset);
+      // Whether records wait before each stage, so a stall counts from when they started waiting
+      track(base + 'wait:logged', row.lag.not_logged > 0);
+      track(base + 'wait:committed', row.lag.uncommitted > 0);
+      for (const [name, lag] of Object.entries(row.lag.consumer)) track(base + 'wait:g:' + name, lag > 0);
     }
   }
 }
 
-// Records are waiting, the upstream stage moved lately, and the downstream one has not
-// moved for STALL_SECONDS. Returns the seconds stalled, or 0.
+// Records are waiting, the upstream stage moved lately, and for STALL_SECONDS the
+// downstream one has not moved while records waited. Returns the seconds stalled, or 0.
 function stalledFor(base, up, down, gap) {
   // Last known values don't move, so they can't tell a stall either
   if (!gap || !controllerUp) return 0;
   const upper = changes.get(base + up), lower = changes.get(base + down);
   if (!upper || !lower || now - upper.at > 30) return 0;
-  const seconds = now - Math.max(lower.at, lower.seen);
+  // An idle stage that last moved long ago is not stalled the moment new records arrive
+  const waiting = changes.get(base + 'wait:' + down);
+  const seconds = now - Math.max(lower.at, lower.seen, waiting ? waiting.at : -Infinity);
   return seconds >= STALL_SECONDS ? seconds : 0;
 }
 
 // Broker health strip
+
+function heartbeatLine(id) {
+  const age = status.heartbeat_age?.[id], timeout = status.heartbeat_timeout;
+  if (timeout == null || age === undefined) return null;
+  if (age === null) return el('div', { class: 'lines' }, el('span', { class: 'warn' }, 'no heartbeat yet'));
+  const dead = age > timeout, late = !dead && age >= timeout / 2;
+  const text = dead
+    ? el('span', { class: 'dead' }, `silent ${age.toFixed(1)} s, past the ${timeout} s timeout`)
+    : el('span', { class: late ? 'warn' : null },
+        `heartbeat ${age.toFixed(1)} s ago · dead in ${(timeout - age).toFixed(1)} s`);
+  return el('div', { class: 'lines', title: `the controller marks a broker dead after ${timeout} s ` +
+      'without a heartbeat; ages are as of the last refresh' },
+    text,
+    el('div', { class: 'hb' + (dead ? ' dead' : late ? ' late' : '') },
+      el('span', { style: `width:${Math.min(100, 100 * age / timeout)}%` })));
+}
 
 function renderHealth() {
   const alive = new Set(status.alive_brokers);
@@ -499,7 +653,8 @@ function renderHealth() {
     el('div', { class: 'title' }, el('span', { class: 'dot' }), el('span', { class: 'name' }, 'controller'),
       el('span', { class: 'spacer', style: 'flex:1' }), el('span', { class: 'state' }, controllerUp ? 'UP' : 'UNREACHABLE')),
     el('div', { class: 'lines' }, `${alive.size} of ${plural(Object.keys(status.brokers).length, 'broker')} alive`),
-    el('div', { class: 'lines' }, `${plural(Object.keys(status.groups).length, 'consumer group')}`))];
+    el('div', { class: 'lines' }, `${plural(Object.keys(status.groups).length, 'consumer group')}`),
+    el('div', { class: 'lines' }, 'single process, state in memory, not replicated'))];
 
   for (const [id, url] of Object.entries(status.brokers)) {
     const up = alive.has(id);
@@ -520,7 +675,8 @@ function renderHealth() {
       el('div', { class: 'lines' }, !up && unreachable
         ? el('span', { class: 'warn' }, 'no heartbeat, not answering')
         : unreachable ? el('span', { class: 'warn' }, 'alive, but its log is unreachable')
-        : rules === null ? el('span', { class: 'warn' }, 'fault table unreachable') : url)));
+        : rules === null ? el('span', { class: 'warn' }, 'fault table unreachable') : url),
+      heartbeatLine(id)));
   }
   $('#health').replaceChildren(...nodes);
 }
@@ -540,14 +696,12 @@ function owners(topic) {
 }
 
 function gapCell(value, words, seconds, title) {
+  if (value === 0) return el('div', { class: 'g zero', title: `none waiting (${title})` }, '–');
   const stalled = seconds > 0;
   if (stalled) title += `; the next stage has not moved for ${Math.round(seconds)} s`;
-  return el('div', { class: 'g' + (stalled ? ' stalled' : value === 0 ? ' zero' : ''), title },
-    stalled ? '⚠' : '→', el('b', {}, fmt(value)), words);
-}
-
-function stallTag(seconds) {
-  return seconds ? el('span', { class: 'tag' }, `stalled ${Math.round(seconds)} s`) : null;
+  return el('div', { class: 'g' + (stalled ? ' stalled' : ''), title },
+    stalled ? '⚠' : '→', el('b', {}, fmt(value)), words,
+    stalled ? el('span', { class: 'secs' }, `· ${Math.round(seconds)} s`) : null);
 }
 
 function renderPipeline() {
@@ -579,10 +733,9 @@ function renderPipeline() {
 
       const consumed = names.length ? names.map((name) => {
         const unowned = !isTotal && groupOwners[name][row.partition] === undefined;
-        return el('div', { class: 'grp' + (consumerStall[name] ? ' stalled' : '') }, el('span', { class: 'v' }, fmt(row.consumed[name])),
+        return el('div', { class: 'grp' }, el('span', { class: 'v' }, fmt(row.consumed[name])),
           el('span', { class: 'small' }, name),
-          unowned ? el('span', { class: 'tag warn', title: 'no live member owns this partition' }, 'no owner')
-            : stallTag(consumerStall[name]));
+          unowned ? el('span', { class: 'tag warn', title: 'no live member owns this partition' }, 'no owner') : null);
       }) : [el('div', { class: 'v' }, '–')];
       if (row.polled != null) {
         consumed.push(el('div', { class: 'small', title: 'records returned by poll() to all consumers, redeliveries included' },
@@ -597,12 +750,12 @@ function renderPipeline() {
           el('div', { class: 'v' }, fmt(row.produced))),
         el('div', { class: 'gap' + cls }, row.lag.not_logged == null ? '–' :
           gapCell(row.lag.not_logged, 'not logged', notLogged, 'sent but not in the leader log: in flight, retrying or failed')),
-        el('div', { class: 'stage logged' + cls + (notLogged ? ' stalled' : '') },
-          el('div', { class: 'v' }, fmt(row.logged)), noLeader ? el('div', { class: 'tag' }, 'no leader') : stallTag(notLogged)),
+        el('div', { class: 'stage logged' + cls },
+          el('div', { class: 'v' }, fmt(row.logged)), noLeader ? el('div', { class: 'tag' }, 'no leader') : null),
         el('div', { class: 'gap' + cls }, row.lag.uncommitted == null ? '–' :
           gapCell(row.lag.uncommitted, 'uncommitted', uncommitted, 'in the leader log, not yet on every ISR replica')),
-        el('div', { class: 'stage committed' + cls + (uncommitted ? ' stalled' : '') },
-          el('div', { class: 'v' }, fmt(row.committed)), noLeader ? el('div', { class: 'tag' }, 'no leader') : stallTag(uncommitted)),
+        el('div', { class: 'stage committed' + cls },
+          el('div', { class: 'v' }, fmt(row.committed)), noLeader ? el('div', { class: 'tag' }, 'no leader') : null),
         el('div', { class: 'gap' + cls }, names.length ? names.map((name) =>
           row.lag.consumer[name] == null ? el('div', {}, '–') :
             gapCell(row.lag.consumer[name], 'lag', consumerStall[name], `committed but not yet consumed by ${name}`)) : '–'),
@@ -867,8 +1020,28 @@ function renderGroups() {
           el('th', { class: 'r' }, 'committed offset'), el('th', { class: 'r' }, 'high watermark'),
           el('th', { class: 'r' }, 'lag'))), el('tbody', {}, partitionRows))));
   });
-  if (!cards.length) cards.push(el('div', { class: 'small' }, 'no consumer groups yet; start a GroupConsumer'));
+  if (!cards.length) cards.push(groupsEmptyState());
   $('#groups').replaceChildren(...cards);
+}
+
+function groupsEmptyState() {
+  // The dashboard only watches groups: members are separate consumer processes.
+  const topic = Object.keys(status.pipeline || {})[0] || 'events';
+  // A controller on a non-local host (e.g. http://controller:8000 in Docker
+  // Compose) is only reachable inside that network, so run the consumer there.
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(status.controller_url);
+  const command = (local ? 'python3' : 'docker compose exec broker1 python') +
+    ` -m eventlog consume --controller ${status.controller_url} --topic ${topic} --group readers --follow`;
+  const copy = el('button', { class: 'plain', type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(command); copy.textContent = 'copied'; }
+    catch { copy.textContent = 'select and copy'; }
+    setTimeout(() => { copy.textContent = 'copy'; }, 1500);
+  } }, 'copy');
+  return el('div', { class: 'small' },
+    'No consumer groups yet. Start a member in a terminal:',
+    el('div', { class: 'cmd' }, el('code', {}, command), copy),
+    'Run it in a second terminal to watch the partitions rebalance; stop one with Ctrl-C ',
+    '(leaves at once) or kill -9 (dropped after the session timeout).');
 }
 
 function renderClients() {
@@ -883,6 +1056,13 @@ function renderClients() {
   });
   if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: 4, class: 'small' }, 'no client reports yet')));
   $('#clients').replaceChildren(...rows);
+}
+
+function leaderCell(p) {
+  if (!p.leader) return el('td', { class: 'noleader', title: p.unavailable || null }, 'NONE');
+  const e = currentElection(p);
+  return e ? el('td', { class: 'why', title: `elected ${clock(e.at)}: ${electionReason(e)}` }, p.leader)
+    : el('td', {}, p.leader);
 }
 
 function renderPartitions() {
@@ -908,7 +1088,7 @@ function renderPartitions() {
     });
     return el('tr', {},
       el('td', {}, `${p.topic}:${p.partition}`),
-      p.leader ? el('td', {}, p.leader) : el('td', { class: 'noleader' }, 'NONE'),
+      leaderCell(p),
       el('td', {}, p.leader_epoch ?? '–'),
       cells,
       el('td', {}, p.isr.join(', ') || '–'));
@@ -923,7 +1103,7 @@ function renderFaults() {
       ? el('div', { class: 'small err' }, 'unreachable')
       : rules.length === 0
         ? el('div', { class: 'small' }, 'no rules')
-        : rules.map((rule, index) => el('div', { class: 'rule' }, formatRule(rule),
+        : rules.map((rule, index) => el('div', { class: 'rule', title: describeRule(id, rule) }, formatRule(rule),
             el('button', { class: 'plain', title: 'remove', onclick: () =>
               setFaults(id, rules.filter((_, i) => i !== index)) }, '×')));
     return el('div', { class: 'fault' },
@@ -936,6 +1116,62 @@ function renderFaults() {
         el('button', { class: 'plain', disabled: rules.length ? null : '',
           onclick: () => setFaults(id, []) }, 'Clear')));
   }));
+}
+
+// Chaos test: written by `chaos --dashboard-port` to chaos.json, served in status.chaos
+
+const CHAOS_PHASES = {
+  starting: ['starting the cluster', 'info'], chaos: ['injecting faults', ''],
+  converging: ['waiting to converge', 'info'], verifying: ['checking the result', 'info'],
+  passed: ['every check passed', 'ok'], failed: ['some checks failed', 'down'],
+};
+
+function faultClass(kind) {
+  return ['partition', 'kill-broker', 'kill-consumer'].includes(kind) ? 'g-' + kind : 'g-net';
+}
+
+function renderChaos() {
+  const chaos = status.chaos;
+  $('#chaosPanel').hidden = !chaos;
+  if (!chaos) return;
+
+  const [label, cls] = CHAOS_PHASES[chaos.phase] || [chaos.phase, 'info'];
+  $('#chaosPhase').textContent = label;
+  $('#chaosPhase').className = 'badge ' + cls;
+  const elapsed = chaos.started_at == null ? 0
+    : chaos.phase === 'chaos' ? Math.min(chaos.now - chaos.started_at, chaos.duration)
+    : chaos.duration;
+  const active = chaos.plan.filter((f) => f.start <= elapsed && elapsed < f.end);
+  let meta = `seed ${chaos.seed} · ${elapsed.toFixed(1)} / ${chaos.duration} s · ` +
+    `${plural(chaos.plan.length, 'fault')} planned, ${active.length} active`;
+  if (chaos.converge_seconds != null) meta += ` · converged ${chaos.converge_seconds.toFixed(1)} s after the chaos`;
+  $('#chaosMeta').textContent = meta;
+  $('#chaosEnd').textContent = `${chaos.duration} s`;
+
+  // Put each fault in the first lane that is free when it starts
+  const lanes = [];
+  const bars = chaos.plan.map((f) => {
+    let lane = lanes.findIndex((end) => end <= f.start);
+    if (lane < 0) lane = lanes.push(0) - 1;
+    lanes[lane] = f.end;
+    const state = f.end <= elapsed ? ' past' : f.start <= elapsed ? ' active' : '';
+    const pct = (t) => `${(100 * t / chaos.duration).toFixed(2)}%`;
+    return el('div', { class: `bar-f ${faultClass(f.kind)}${state}`,
+      style: `left:${pct(f.start)};width:${pct(f.end - f.start)};top:${4 + lane * 20}px`,
+      title: `${f.start}–${f.end} s · ${f.kind}: ${f.description}` }, `${f.target} ${f.kind}`);
+  });
+  $('#chaosGantt').style.height = `${8 + Math.max(1, lanes.length) * 20}px`;
+  $('#chaosGantt').replaceChildren(...bars,
+    el('div', { class: 'nowline', style: `left:${(100 * elapsed / chaos.duration).toFixed(2)}%` }));
+
+  $('#chaosChecks').replaceChildren(...(chaos.checks || []).map((c) => el('div', {},
+    el('span', { class: c.ok ? 'pass' : 'fail' }, c.ok ? 'PASS ' : 'FAIL '), c.name)));
+
+  const glyphs = { start: 'S', end: 'E', note: '·' };
+  $('#chaosEvents').replaceChildren(...chaos.events.slice().reverse().map((e) => el('li', {},
+    el('time', {}, `${e.t.toFixed(1)} s`),
+    el('span', { class: 'tag-k c-' + e.kind }, glyphs[e.kind] || '·'), e.text)));
+  if (!chaos.events.length) $('#chaosEvents').append(el('li', { class: 'small' }, 'no faults yet'));
 }
 
 function fillSelect(select, values) {
@@ -953,9 +1189,16 @@ function render() {
   renderClients();
   renderPartitions();
   renderFaults();
+  renderChaos();
   const topics = [...new Set(status.partitions.map((p) => p.topic))];
   document.querySelectorAll('select.topics').forEach((s) => fillSelect(s, topics));
-  fillSelect($('#faultBroker'), Object.keys(status.brokers));
+  const brokerIds = Object.keys(status.brokers);
+  fillSelect($('#faultBroker'), brokerIds);
+  fillSelect($('#faultTo'), ['*', ...brokerIds, 'controller']);
+  fillSelect($('#scenarioA'), brokerIds);
+  fillSelect($('#scenarioB'), brokerIds);
+  updateScenario();
+  updateRuleForm();
   renderChart();
   renderTimeline();
 }
@@ -990,7 +1233,8 @@ async function refresh() {
     trackPipeline();
     $('#controllerBanner').style.display = 'none';
   } else {
-    status = status ? { ...status, errors: data.errors } : data;
+    // The chaos panel reads a file, so it stays current without the controller
+    status = status ? { ...status, errors: data.errors, chaos: data.chaos } : data;
     $('#controllerBanner').textContent = `controller unreachable (${data.errors.controller}); ` +
       'showing the last known state';
     $('#controllerBanner').style.display = 'block';
@@ -1006,15 +1250,161 @@ function schedule() {
   if (ms) timer = setTimeout(async () => { await refresh(); schedule(); }, ms);
 }
 
-async function setFaults(broker, rules) {
+// Replace the rule tables of several brokers: { b1: [rule, ...], ... }
+async function applyFaults(tables) {
   $('#faultOut').textContent = '';
-  try {
-    await api('/api/faults', { broker, rules });
-  } catch (error) {
-    $('#faultOut').replaceChildren(el('span', { class: 'err' }, `${broker}: ${error.message}`));
+  const errors = [];
+  for (const [broker, rules] of Object.entries(tables)) {
+    try {
+      await api('/api/faults', { broker, rules });
+    } catch (error) {
+      errors.push(`${broker}: ${error.message}`);
+    }
   }
+  if (errors.length) $('#faultOut').replaceChildren(el('span', { class: 'err' }, errors.join('\n')));
   refresh();
 }
+
+function setFaults(broker, rules) {
+  return applyFaults({ [broker]: rules });
+}
+
+// Ready-made faults. Each adds ordinary rules to the brokers' tables, so they show
+// in the list below and can be removed one by one.
+// A leader's push to a follower times out after this long (broker.PEER_TIMEOUT_SECONDS)
+const PEER_TIMEOUT = 1;
+const SCENARIOS = [
+  {
+    name: 'Network split between two brokers', params: ['a', 'b'],
+    rules: ({ a, b }) => ({ [a]: [{ action: 'drop', to: b }], [b]: [{ action: 'drop', to: a }] }),
+    what: ({ a, b }) => `${a} and ${b} can't reach each other. Both still reach the controller and the third broker.`,
+    watch: ({ a, b }) => `both stay UP, and nothing changes until records are written. Send a record to each partition: ` +
+      `where ${a} or ${b} leads, the other one leaves the ISR (Partitions panel and Events). Partitions led by the ` +
+      'third broker are not affected. After clearing, the follower catches up and rejoins the ISR within a few seconds.',
+  },
+  {
+    name: 'Cut a broker off from the controller', params: ['a'],
+    rules: ({ a }) => ({ [a]: [{ action: 'drop', to: 'controller' }] }),
+    what: ({ a }) => `${a} keeps running and still reaches the other brokers, but its heartbeats and every other request to the controller are lost.`,
+    watch: ({ a }) => `${a}'s heartbeat bar fills up and it is declared dead after ${status?.heartbeat_timeout ?? 2} s, ` +
+      `although the process is still running. Each partition it led gets a new leader (see Events), and the ` +
+      `next write to a partition it follows drops it from that ISR. After clearing, ${a} comes back UP and ` +
+      'rejoins the ISRs, but does not take its leaderships back.',
+  },
+  {
+    name: 'Isolate a broker', params: ['a'],
+    rules: ({ a }) => ({ [a]: [{ action: 'drop', direction: 'out' }, { action: 'drop', direction: 'in' }] }),
+    what: ({ a }) => `${a} keeps running but nothing goes in or out, except fault rule changes.`,
+    watch: ({ a }) => `like stopping ${a}: it is declared dead, its partitions get new leaders, its replica cells show ` +
+      'unreachable, and the next write to each partition drops it from the ISR. After clearing, it comes back and catches up.',
+  },
+  {
+    name: 'Slow follower', params: ['a', 'seconds'],
+    rules: ({ a, seconds }) => ({ [a]: [{ action: 'delay', direction: 'in', path: '/replicate', seconds }] }),
+    what: ({ a, seconds }) => `${a} waits ${seconds} s before handling each /replicate request, so it is slow in every partition it follows.`,
+    watch: ({ a, seconds }) => seconds >= PEER_TIMEOUT
+      ? `send a record to each partition. ${seconds} s is past the leaders' ${PEER_TIMEOUT} s timeout, so in every ` +
+        `partition ${a} follows, the write waits ${PEER_TIMEOUT} s for the push to time out and ${a} leaves the ISR. ` +
+        'It stays out until you clear the rule.'
+      : `send a record to each partition. ${seconds} s is under the leaders' ${PEER_TIMEOUT} s timeout, so ${a} stays ` +
+        `in the ISR, but writes to the partitions it follows take about ${seconds} s longer.`,
+  },
+  {
+    name: 'Lost produce replies (all brokers)', params: ['probability'],
+    rules: ({ probability }) => Object.fromEntries(Object.keys(status.brokers).map((id) =>
+      [id, [{ action: 'drop_response', direction: 'in', path: '/produce', probability }]])),
+    what: ({ probability }) => `Every broker stores ${Math.round(probability * 100)}% of the records it is sent, but the producer never gets the reply.`,
+    watch: () => 'send records from the Produce panel. The producer retries, and the leader answers a retry of a record it ' +
+      'already stored with "duplicate": true instead of storing it twice, so logged still matches produced.',
+  },
+  {
+    name: 'Flaky replication from a broker', params: ['a', 'probability'],
+    rules: ({ a, probability }) => ({ [a]: [{ action: 'drop', path: '/replicate', probability }] }),
+    what: ({ a, probability }) => `${a} loses ${Math.round(probability * 100)}% of the /replicate requests it sends, so only the partitions it leads are affected.`,
+    watch: ({ a }) => `send records with a count of 20 to a partition ${a} leads. A follower leaves the ISR as soon as ` +
+      'one push fails and rejoins after the next one succeeds, so the ISR keeps shrinking and growing (see Events). ' +
+      'With acks=3 some sends fail while a follower is out; with acks=2 they succeed.',
+  },
+];
+
+function scenarioInput() {
+  const data = formData($('#scenarioForm'));
+  return { scenario: SCENARIOS[Number(data.scenario)], a: data.a, b: data.b,
+           probability: Number(data.probability), seconds: Number(data.seconds) };
+}
+
+function updateScenario() {
+  const input = scenarioInput();
+  const { scenario } = input;
+  if (!scenario) return;
+  for (const field of document.querySelectorAll('#scenarioForm [data-param]')) {
+    field.hidden = !scenario.params.includes(field.dataset.param);
+  }
+  $('#scenarioALabel').textContent = scenario.params.includes('b') ? 'between broker' : 'broker';
+  // The two brokers of a split must differ
+  const b = $('#scenarioB');
+  if (scenario.params.includes('b') && b.value === input.a) {
+    const other = [...b.options].find((o) => o.value !== input.a);
+    if (other) { b.value = other.value; input.b = other.value; }
+  }
+  $('#scenarioWhat').textContent = scenario.what(input);
+  $('#scenarioWatch').textContent = scenario.watch(input);
+}
+
+$('#scenario').replaceChildren(...SCENARIOS.map((scenario, index) => el('option', { value: index }, scenario.name)));
+$('#scenarioForm').addEventListener('input', updateScenario);
+$('#scenarioForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const input = scenarioInput();
+  const { scenario } = input;
+  if (scenario.params.includes('b') && input.a === input.b) {
+    $('#faultOut').replaceChildren(el('span', { class: 'err' }, 'pick two different brokers'));
+    return;
+  }
+  if (scenario.params.includes('probability') && !(input.probability > 0 && input.probability <= 1)) {
+    $('#faultOut').replaceChildren(el('span', { class: 'err' }, 'the share of requests must be above 0 and at most 1'));
+    return;
+  }
+  // Added after each broker's current rules; the first matching rule wins
+  const tables = {};
+  for (const [broker, rules] of Object.entries(scenario.rules(input))) {
+    tables[broker] = [...(status?.faults?.[broker] || []), ...rules];
+  }
+  applyFaults(tables);
+});
+$('#clearAllFaults').addEventListener('click', () => {
+  const ids = Object.keys(status?.faults || {}).filter((id) => status.faults[id]?.length);
+  applyFaults(Object.fromEntries(ids.map((id) => [id, []])));
+});
+
+// Custom rule form: only the fields that apply, real endpoints, and the rule in words
+const PEER_PATHS = ['/replicate', '/commit'];
+const CONTROLLER_PATHS = ['/heartbeat', '/route', '/health', '/isr'];
+const INCOMING_PATHS = ['/produce', '/fetch', '/replicate', '/commit', '/status', '/health'];
+
+function customRule() {
+  const data = formData($('#faultForm'));
+  const rule = { action: data.action, direction: data.direction, path: data.path || '*',
+                 probability: Number(data.probability) };
+  rule.to = data.direction === 'out' ? (data.to || '*') : '*';
+  if (data.action === 'delay') rule.seconds = Number(data.seconds);
+  return { broker: data.broker, rule };
+}
+
+function updateRuleForm() {
+  const form = $('#faultForm');
+  const out = form.direction.value === 'out';
+  $('#faultToField').hidden = !out;
+  $('#faultSecondsField').hidden = form.action.value !== 'delay';
+  const to = form.to.value;
+  const paths = !out ? INCOMING_PATHS : to === 'controller' ? CONTROLLER_PATHS
+    : to === '*' ? [...PEER_PATHS, ...CONTROLLER_PATHS] : PEER_PATHS;
+  fillSelect($('#faultPath'), ['*', ...paths]);
+  const { broker, rule } = customRule();
+  $('#rulePreview').textContent = broker ? describeRule(broker, rule) + '.' : '';
+}
+
+$('#faultForm').addEventListener('input', updateRuleForm);
 
 function formData(form) {
   return Object.fromEntries(new FormData(form).entries());
@@ -1027,10 +1417,12 @@ $('#produceForm').addEventListener('submit', async (event) => {
   button.disabled = true;
   $('#produceOut').textContent = 'sending…';
   try {
+    // An empty number field means the default, not 0
+    const number = (text) => (text.trim() === '' ? undefined : Number(text));
     const result = await api('/api/produce', {
       topic: data.topic, value: data.value, key: data.key || null,
       partition: data.partition === '' ? null : Number(data.partition),
-      acks: Number(data.acks), count: Number(data.count),
+      acks: number(data.acks), count: number(data.count),
     });
     $('#produceOut').textContent = result.acked.map((r) => JSON.stringify(r)).join('\n');
   } catch (error) {
@@ -1059,12 +1451,9 @@ $('#readForm').addEventListener('submit', async (event) => {
 
 $('#faultForm').addEventListener('submit', (event) => {
   event.preventDefault();
-  const data = formData(event.target);
-  const rule = { action: data.action, direction: data.direction, path: data.path || '*',
-                 probability: Number(data.probability) };
-  if (data.direction === 'out') rule.to = data.to || '*';
-  if (data.action === 'delay') rule.seconds = Number(data.seconds);
-  setFaults(data.broker, [...(status?.faults?.[data.broker] || []), rule]);
+  const { broker, rule } = customRule();
+  if (rule.direction === 'in') delete rule.to;
+  setFaults(broker, [...(status?.faults?.[broker] || []), rule]);
 });
 
 function setMode(mode) {

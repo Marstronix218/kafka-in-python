@@ -1,0 +1,54 @@
+{
+  "config": {
+    "events": 10000,
+    "partitions": 3,
+    "acks": 2,
+    "threads": 6,
+    "value_size": 100,
+    "fault": "none",
+    "brokers": 3,
+    "replication_factor": 3,
+    "retries": 10,
+    "heartbeat_timeout": 2.0
+  },
+  "metrics": {
+    "acknowledged": 10000,
+    "failed": 0,
+    "stored": 10000,
+    "duplicates": 0,
+    "lost": 0,
+    "failed_but_stored": 0,
+    "unexpected": 0,
+    "replica_mismatches": 0,
+    "duplicate_replies": 20,
+    "produce_seconds": 33.024,
+    "throughput_per_second": 302.8,
+    "latency_ms": {
+      "p50": 10.69,
+      "p95": 24.12,
+      "p99": 64.81,
+      "max": 7031.85
+    },
+    "latency_ms_mean": 19.54,
+    "isr_lag_max": 2,
+    "isr_lag_mean": 0.216,
+    "replica_lag_max": 73,
+    "lag_samples": 305,
+    "min_isr_size": 1,
+    "short_isr_samples": 45,
+    "leader_changes": 2,
+    "errors": {}
+  },
+  "timeline": [],
+  "started_at": "2026-12-14T13:42:45+00:00",
+  "wall_seconds": 33.9,
+  "environment": {
+    "git_commit": "8ccbf8a",
+    "git_dirty": true,
+    "os": "macOS-27.0.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu": "Apple M2",
+    "cpu_count": 8,
+    "python": "3.12.2"
+  }
+}

@@ -84,14 +84,20 @@ class ControllerState:
         with self._lock:
             self._heartbeats[broker_id] = time.monotonic()
 
+    def _silent_for(self, broker_id, now):
+        """Seconds since a broker's last heartbeat, or None if it never sent one."""
+        last_seen = self._heartbeats.get(broker_id)
+        return None if last_seen is None else round(now - last_seen, 3)
+
     def _alive(self, broker_id, now):
         last_seen = self._heartbeats.get(broker_id)
         return last_seen is not None and now - last_seen <= self.heartbeat_timeout
 
     def _partition_state(self, key, replicas):
-        # Epoch -1 means no leader was ever elected, so the first leader gets epoch 0
+        # Epoch -1 means no leader was ever elected, so the first leader gets epoch 0.
+        # election records why the current leader was chosen, for the dashboard.
         return self._partitions.setdefault(
-            key, {'leader': None, 'leader_epoch': -1, 'isr': list(replicas)})
+            key, {'leader': None, 'leader_epoch': -1, 'isr': list(replicas), 'election': None})
 
     def route(self, topic, partition):
         """Return the leader, epoch, ISR, replicas and broker URLs of a partition.
@@ -114,15 +120,30 @@ class ControllerState:
             # records it lacks are lost.
             # Kafka reference: PartitionChangeBuilder.electLeader
             if state['leader'] not in alive:
+                previous, isr_before = state['leader'], list(state['isr'])
                 candidates = [broker_id for broker_id in alive if broker_id in state['isr']]
                 if candidates:
                     state['leader'] = candidates[0]
+                    rule = 'first' if previous is None else 'clean'
                 elif alive and self.unclean_leader_election:
                     state['leader'] = alive[0]
                     state['isr'] = [alive[0]]
+                    rule = 'unclean'
                 else:
                     return None
                 state['leader_epoch'] += 1
+                state['election'] = {
+                    'rule': rule,
+                    'previous_leader': previous,
+                    'previous_silent_for': self._silent_for(previous, now),
+                    'isr_before': isr_before,
+                    'alive_replicas': alive,
+                    'candidates': candidates,
+                    'elected': state['leader'],
+                    'leader_epoch': state['leader_epoch'],
+                    'heartbeat_timeout': self.heartbeat_timeout,
+                    'at': time.time(),
+                }
 
             return {
                 'leader': state['leader'],
@@ -130,6 +151,7 @@ class ControllerState:
                 'isr': list(state['isr']),
                 'replicas': replicas,
                 'brokers': dict(self.brokers),
+                'election': dict(state['election']),
             }
 
     def unavailable_reason(self, topic, partition):
@@ -172,11 +194,17 @@ class ControllerState:
         return {'topics': self.topics, 'brokers': dict(self.brokers)}
 
     def health(self):
-        """Return the controller status and the brokers that are alive."""
+        """Return the controller status, the brokers that are alive and their heartbeat ages.
+
+        heartbeat_age is the seconds since each broker's last heartbeat (None if it
+        never sent one); a broker is dead once its age passes heartbeat_timeout.
+        """
         with self._lock:
             now = time.monotonic()
             alive = [broker_id for broker_id in self.brokers if self._alive(broker_id, now)]
-        return {'status': 'ok', 'alive_brokers': alive}
+            ages = {broker_id: self._silent_for(broker_id, now) for broker_id in self.brokers}
+        return {'status': 'ok', 'alive_brokers': alive, 'heartbeat_age': ages,
+                'heartbeat_timeout': self.heartbeat_timeout}
 
     def join_group(self, group, topic, member_id):
         """Add a member to a consumer group, or refresh it, and return its assignment.

@@ -103,6 +103,8 @@ def build_parser():
     dashboard.add_argument('--controller', default=DEFAULT_CONTROLLER_URL)
     dashboard.add_argument('--host', default='127.0.0.1')
     dashboard.add_argument('--port', type=int, default=8080)
+    # Set by `chaos --dashboard-port` to show the chaos test's timeline
+    dashboard.add_argument('--chaos-file', help=argparse.SUPPRESS)
 
     status = sub.add_parser('status', help="show brokers, leaders, and each replica's log")
     status.add_argument('--controller', default=DEFAULT_CONTROLLER_URL)
@@ -436,7 +438,7 @@ def run(args):
     elif args.command == 'groups':
         print(format_groups(ClusterClient(args.controller).groups()['groups']))
     elif args.command == 'dashboard':
-        run_dashboard(args.controller, args.host, args.port)
+        run_dashboard(args.controller, args.host, args.port, args.chaos_file)
     elif args.command == 'faults':
         faults(args)
     elif args.command == 'bench':

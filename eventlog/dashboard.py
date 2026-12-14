@@ -1,4 +1,5 @@
-"""A small web dashboard: cluster status, consumer groups, produce, read records, and fault rules.
+"""A small web dashboard: cluster status, consumer groups, produce, read records, fault rules,
+and the timeline of a chaos test.
 
 The browser only talks to this server, which reaches the controller and brokers
 with the same ClusterClient the CLI uses. That keeps the brokers free of CORS
@@ -6,6 +7,7 @@ headers and lets the page work when only the dashboard port is exposed.
 """
 
 import json
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -25,9 +27,12 @@ GROUP_SESSION_SECONDS = 3.0
 class Dashboard:
     """The actions behind the dashboard's JSON endpoints."""
 
-    def __init__(self, controller_url, group_session_timeout=GROUP_SESSION_SECONDS):
+    def __init__(self, controller_url, group_session_timeout=GROUP_SESSION_SECONDS,
+                 chaos_file=None):
         self.client = ClusterClient(controller_url)
         self.group_session_timeout = group_session_timeout
+        # chaos.json of a chaos test that started this dashboard, if any
+        self.chaos_file = None if chaos_file is None else Path(chaos_file)
         # One idempotent producer for the whole dashboard, so a retried write
         # from the page is never stored twice. It reports stats, so records sent
         # from the page count as produced.
@@ -46,7 +51,8 @@ class Dashboard:
             status = self.client.cluster_status()
         except APIError as exc:
             errors['controller'] = str(exc)
-            status = {'brokers': {}, 'alive_brokers': [], 'partitions': [], 'faults': {}}
+            status = {'brokers': {}, 'alive_brokers': [], 'partitions': [], 'faults': {},
+                      'heartbeat_age': {}, 'heartbeat_timeout': None}
         try:
             reply = self.client.groups()
             groups = reply['groups']
@@ -63,8 +69,23 @@ class Dashboard:
         status.update(controller_up='controller' not in errors, errors=errors,
                       groups=groups, stats=stats,
                       pipeline=pipeline(status['partitions'], groups, stats),
-                      group_session_timeout=session_timeout)
+                      group_session_timeout=session_timeout, chaos=self.chaos(),
+                      controller_url=self.client.controller_url)
         return status
+
+    def chaos(self):
+        """Return the chaos test's state from its chaos.json, with the time now.
+
+        None without a chaos file, or before the test has written it.
+        """
+        if self.chaos_file is None:
+            return None
+        try:
+            state = json.loads(self.chaos_file.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+        state['now'] = time.time()
+        return state
 
     def records(self, topic, partition, offset, limit):
         return self.client.fetch(topic, partition, offset, limit)
@@ -254,17 +275,18 @@ def _handler_for(dashboard):
     return DashboardHandler
 
 
-def make_server(controller_url, host, port, group_session_timeout=GROUP_SESSION_SECONDS):
+def make_server(controller_url, host, port, group_session_timeout=GROUP_SESSION_SECONDS,
+                chaos_file=None):
     """Return a dashboard HTTP server bound to host:port, not yet serving."""
-    dashboard = Dashboard(controller_url, group_session_timeout)
+    dashboard = Dashboard(controller_url, group_session_timeout, chaos_file)
     server = Server((host, port), _handler_for(dashboard))
     server.daemon_threads = True
     return server
 
 
-def run_dashboard(controller_url, host, port):
+def run_dashboard(controller_url, host, port, chaos_file=None):
     """Serve the dashboard until interrupted."""
-    server = make_server(controller_url, host, port)
+    server = make_server(controller_url, host, port, chaos_file=chaos_file)
     print(f'dashboard on http://{host}:{server.server_port} (controller {controller_url})',
           flush=True)
     try:

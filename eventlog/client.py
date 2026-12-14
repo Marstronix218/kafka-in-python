@@ -134,7 +134,8 @@ class ClusterClient:
         # Ask the controller which brokers exist and are alive
         metadata = self.metadata()
         brokers = metadata['brokers']
-        alive = request_json(self.controller_url + '/health')['alive_brokers']
+        health = request_json(self.controller_url + '/health')
+        alive = health['alive_brokers']
 
         # Collect the route and every replica's log for each partition
         partitions = []
@@ -142,8 +143,9 @@ class ClusterClient:
             for partition in range(spec['partitions']):
                 try:
                     route = self.route(topic, partition)
-                except APIError:
-                    route = {'leader': None, 'leader_epoch': None, 'isr': []}
+                except APIError as exc:
+                    route = {'leader': None, 'leader_epoch': None, 'isr': [],
+                             'unavailable': str(exc)}
                 logs = {}
                 for broker_id in replica_ids(list(brokers), partition,
                                              spec['replication_factor']):
@@ -156,7 +158,9 @@ class ClusterClient:
                 partitions.append({'topic': topic, 'partition': partition,
                                    'leader': route['leader'],
                                    'leader_epoch': route['leader_epoch'],
-                                   'isr': route['isr'], 'replicas': logs})
+                                   'isr': route['isr'], 'replicas': logs,
+                                   'election': route.get('election'),
+                                   'unavailable': route.get('unavailable')})
 
         # Collect each broker's fault rules
         faults = {}
@@ -167,7 +171,8 @@ class ClusterClient:
             except APIError:
                 faults[broker_id] = None
         return {'brokers': brokers, 'alive_brokers': alive, 'partitions': partitions,
-                'faults': faults}
+                'faults': faults, 'heartbeat_age': health.get('heartbeat_age', {}),
+                'heartbeat_timeout': health.get('heartbeat_timeout')}
 
     def join_group(self, group, topic, member_id):
         """Join a consumer group, or refresh an existing membership.
@@ -267,7 +272,8 @@ class Producer:
 
     With report_stats=True, the number of records attempted per partition is sent
     to the controller's /stats at most once a second (see StatsReporter). A record
-    counts once when it is first sent, whatever its retries or outcome.
+    counts once when it is first sent, whatever its retries or outcome, unless
+    the broker rejects it as a bad request (400), which stores nothing.
 
     Kafka reference: TransactionManager (producer id and per-partition sequence numbers).
     """
@@ -299,6 +305,15 @@ class Producer:
             try:
                 reply = self.client.produce(topic, value, key, partition, acks, retries,
                                             state['producer_id'], state['next'])
+            except APIError as exc:
+                if exc.status == HTTPStatus.BAD_REQUEST:
+                    # The broker refused the request before storing anything, and a
+                    # 400 is never retried, so the record was not produced
+                    if self._stats is not None:
+                        self._stats.add(topic, partition, -1)
+                    raise
+                state.update(producer_id=uuid.uuid4().hex, next=0)
+                raise
             except BaseException:
                 # The record may or may not be stored, and an attempt may still be queued
                 # at the leader. So the next record uses a new producer id at sequence 0
@@ -428,10 +443,17 @@ class StatsReporter:
         self._last_report = 0.0
 
     def add(self, topic, partition, count=1):
-        """Add count records to a partition's total."""
+        """Add count records to a partition's total, or take them back with a negative count."""
         with self._lock:
             partitions = self.counts.setdefault(topic, {})
-            partitions[partition] = partitions.get(partition, 0) + count
+            total = partitions.get(partition, 0) + count
+            if total:
+                partitions[partition] = total
+            else:
+                # Nothing was produced there, maybe because the partition does not exist.
+                # The controller refuses a whole report that names a partition it doesn't
+                # know, so keeping a 0 for it would stop every later report.
+                partitions.pop(partition, None)
 
     def maybe_report(self):
         """Report the totals if the last report is old enough."""

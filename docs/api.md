@@ -7,8 +7,8 @@ Every process talks plain HTTP/JSON. Clients use the controller to find a partit
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/metadata` | Configured topics and broker URLs |
-| GET | `/route?topic=events&partition=0` | `leader`, `leader_epoch`, `isr`, `replicas` and broker URLs, after electing a leader if the current one is dead. 503 `no in-sync replica is alive` if replicas are up but none is in the ISR, 503 `no replica is alive` if none is up |
-| GET | `/health` | Alive broker IDs |
+| GET | `/route?topic=events&partition=0` | `leader`, `leader_epoch`, `isr`, `replicas`, broker URLs and `election` (why the current leader was chosen: `rule` `first`, `clean` or `unclean`, `previous_leader`, `previous_silent_for`, `isr_before`, `alive_replicas`, `candidates`, `elected`, `leader_epoch`, `heartbeat_timeout`, `at`), after electing a leader if the current one is dead. 503 `no in-sync replica is alive` if replicas are up but none is in the ISR, 503 `no replica is alive` if none is up |
+| GET | `/health` | `alive_brokers`, `heartbeat_age` (seconds since each broker's last heartbeat, `null` if none yet) and `heartbeat_timeout` |
 | POST | `/heartbeat` | Body: `broker_id` |
 | POST | `/isr` | Body: `topic`, `partition`, `leader`, `leader_epoch`, `isr`. Replaces the ISR and returns it. 409 unless the sender is the current leader at that epoch and the ISR holds the leader and only replicas |
 | POST | `/group/join` | Body: `group`, `topic`, `member_id`. Adds the member (new generation and assignment if it was not in the group) or refreshes it, and gives it a new `join_id` that fences any older join of that member id. Returns `group`, `topic`, `generation`, `member_id`, `join_id`, `assignment`, `members` and `session_timeout`. 400 for an unknown topic, 409 if the group consumes another topic |

@@ -1,15 +1,18 @@
 """Tests for the web dashboard against a real local cluster."""
 
 import json
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from eventlog.client import GroupConsumer, Producer
+from eventlog.common import APIError
 from eventlog.cluster import LocalCluster, wait_until
-from eventlog.dashboard import make_server, pipeline
+from eventlog.dashboard import Dashboard, make_server, pipeline
 
 
 class PipelineTests(unittest.TestCase):
@@ -54,6 +57,23 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual((None, None, None, None),
                          (row['produced'], row['logged'], row['committed'], row['polled']))
         self.assertEqual({'not_logged': None, 'uncommitted': None, 'consumer': {}}, row['lag'])
+
+
+class ChaosFileTests(unittest.TestCase):
+    """The chaos test's state, read from its chaos.json."""
+
+    def test_chaos_state_is_read_when_there_is_a_file(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / 'chaos.json'
+
+        self.assertIsNone(Dashboard('http://127.0.0.1:1').chaos())
+        dashboard = Dashboard('http://127.0.0.1:1', chaos_file=path)
+        self.assertIsNone(dashboard.chaos())
+        path.write_text(json.dumps({'phase': 'chaos', 'events': []}))
+        state = dashboard.chaos()
+        self.assertEqual('chaos', state['phase'])
+        self.assertAlmostEqual(time.time(), state['now'], delta=5)
 
 
 class DashboardClusterTests(unittest.TestCase):
@@ -119,6 +139,7 @@ class DashboardClusterTests(unittest.TestCase):
         self.assertTrue(status['controller_up'])
         self.assertEqual({}, status['errors'])
         self.assertEqual(4.0, status['group_session_timeout'])
+        self.assertEqual(self.cluster.controller_url, status['controller_url'])
         group = status['groups']['workers']
         self.assertEqual(self.TOPIC, group['topic'])
         self.assertEqual(['member-a'], [member['member_id'] for member in group['members']])
@@ -140,6 +161,26 @@ class DashboardClusterTests(unittest.TestCase):
                          (row['produced'], row['logged'], row['committed'], row['consumed']))
         self.assertEqual({'not_logged': 0, 'uncommitted': 0, 'consumer': {'workers': 3}},
                          row['lag'])
+
+    def test_rejected_records_are_not_counted_as_produced(self):
+        producer = Producer(self.cluster.client, report_stats=True)
+        producer.produce(self.TOPIC, {'n': 1}, partition=1)
+        # acks=0 is refused with a 400 before anything is stored
+        with self.assertRaises(APIError) as caught:
+            producer.produce(self.TOPIC, {'n': 2}, partition=1, acks=0)
+        self.assertEqual(400, caught.exception.status)
+        # So is a partition that does not exist, and it must not stop later reports
+        with self.assertRaises(APIError) as caught:
+            producer.produce(self.TOPIC, {'n': 3}, partition=99)
+        self.assertEqual(400, caught.exception.status)
+        producer.produce(self.TOPIC, {'n': 4}, partition=1)
+        producer.produce(self.TOPIC, {'n': 5}, partition=2)
+        producer.flush_stats()
+
+        rows = self.status()['pipeline'][self.TOPIC]['partitions']
+        self.assertEqual((2, 2), (rows[1]['produced'], rows[1]['logged']))
+        self.assertEqual((1, 1), (rows[2]['produced'], rows[2]['logged']))
+        self.assertEqual(0, rows[1]['lag']['not_logged'])
 
     def test_status_is_served_with_a_broker_down(self):
         victim = 'b3'

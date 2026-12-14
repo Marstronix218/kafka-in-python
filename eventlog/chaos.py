@@ -30,6 +30,8 @@ WRITES_PER_SECOND_PER_PARTITION = 5
 GROUP_SESSION_TIMEOUT_SECONDS = 3.0
 STATUS_SECONDS = 2.0
 CONVERGE_TIMEOUT_SECONDS = 90.0
+# Slower than the dashboard's slowest refresh, so its last view shows the result
+DASHBOARD_LINGER_SECONDS = 4.0
 # How often each kind of fault is picked. Crashes are rarer than network trouble.
 FAULT_WEIGHTS = {'delay': 3, 'drop': 3, 'lost-replies': 2, 'duplicate': 1,
                  'partition': 2, 'kill-broker': 2, 'kill-consumer': 2}
@@ -321,17 +323,56 @@ class ChaosTest:
         self.converge_seconds = None
         # Only a run that gets through every check removes its logs
         self.passed = False
+        # What the dashboard shows of the run: see publish()
+        self.timeline_path = self.work_dir / 'chaos.json'
+        self.phase = 'starting'
+        self.plan = []
+        self.events = []
+        self.checks = None
 
-    def log(self, text):
-        """Print a line of the timeline, stamped with seconds since the chaos started."""
+    def log(self, text, kind='note', fault=None, record=True):
+        """Print a line of the timeline, stamped with seconds since the chaos started.
+
+        Unless record is False, the line also goes to the dashboard's timeline as
+        an event of this kind (start, end or note), with the fault kind if any.
+        """
         elapsed = 0.0 if self.started is None else time.monotonic() - self.started
         print(f'[{elapsed:6.1f}s] {text}', flush=True)
+        if record:
+            self.events.append({'t': round(elapsed, 1), 'kind': kind,
+                                'fault': fault and fault['kind'], 'text': text.strip()})
+            self.publish()
+
+    def set_phase(self, phase):
+        self.phase = phase
+        self.publish()
+
+    def publish(self):
+        """Write the run's state to chaos.json for the dashboard's chaos panel.
+
+        The file is replaced in one step, so a reader never sees half of it.
+        """
+        state = {'seed': self.seed, 'duration': self.duration, 'interval': self.interval,
+                 'phase': self.phase,
+                 # Wall-clock time the chaos started, so the page can show elapsed time
+                 'started_at': None if self.started is None
+                 else time.time() - (time.monotonic() - self.started),
+                 'plan': self.plan, 'events': self.events, 'checks': self.checks,
+                 'converge_seconds': self.converge_seconds}
+        temporary = self.timeline_path.with_suffix('.tmp')
+        try:
+            temporary.write_text(json.dumps(state))
+            os.replace(temporary, self.timeline_path)
+        except OSError as exc:
+            print(f'could not write {self.timeline_path}: {exc}', file=sys.stderr, flush=True)
 
     def run(self):
         """Run the whole test and return True if every check passed."""
         self.start()
         faults = plan_faults(self.seed, self.duration, self.interval,
                              list(self.cluster.broker_urls), self.slots)
+        self.plan = [{key: fault[key] for key in ('kind', 'start', 'end', 'target',
+                                                  'description')} for fault in faults]
         print(f'Chaos for {self.duration:g}s: {len(faults)} faults planned from seed '
               f'{self.seed}, about one every {self.interval:g}s.\n', flush=True)
 
@@ -340,6 +381,7 @@ class ChaosTest:
                 [(fault['end'], 0, fault) for fault in faults]
         steps.sort(key=lambda step: step[:2])
         self.started = time.monotonic()
+        self.set_phase('chaos')
         next_status = 0.0
         for at, starting, fault in steps + [(self.duration, None, None)]:
             while (elapsed := time.monotonic() - self.started) < at:
@@ -359,10 +401,13 @@ class ChaosTest:
             code = self.cluster.processes['controller'].returncode
             self.log(f'the controller exited with code {code} during the chaos '
                      f'(see logs/controller.log), so the cluster cannot recover')
+            self.set_phase('failed')
             return False
         self.end_chaos()
         self.wait_for_convergence()
+        self.set_phase('verifying')
         self.passed = self.verify()
+        self.set_phase('passed' if self.passed else 'failed')
         return self.passed
 
     def start(self):
@@ -372,6 +417,7 @@ class ChaosTest:
         self.cluster = LocalCluster(3, topics, work_dir=self.work_dir,
                                     group_session_timeout=GROUP_SESSION_TIMEOUT_SECONDS)
         self.cluster.start()
+        self.publish()
         print(f'Cluster: 3 brokers, topic {TOPIC} with {PARTITIONS} partitions on all three, '
               f'acks={ACKS}. Producers: one thread per partition, '
               f'{WRITES_PER_SECOND_PER_PARTITION} writes/s each. Consumer group {GROUP!r}: '
@@ -382,7 +428,8 @@ class ChaosTest:
         if self.dashboard_port is not None:
             self.cluster.start_process('dashboard', 'dashboard', '--controller',
                                        self.cluster.controller_url,
-                                       '--port', str(self.dashboard_port))
+                                       '--port', str(self.dashboard_port),
+                                       '--chaos-file', str(self.timeline_path))
             print(f'Dashboard: http://127.0.0.1:{self.dashboard_port}', flush=True)
 
         for slot in self.slots:
@@ -405,7 +452,8 @@ class ChaosTest:
 
     def start_fault(self, fault):
         self.injected[fault['kind']] += 1
-        self.log(f"START {fault['kind']}: {fault['description']} (until {fault['end']:g}s)")
+        self.log(f"START {fault['kind']}: {fault['description']} (until {fault['end']:g}s)",
+                 'start', fault)
         if 'rules' in fault:
             self.active.append(fault)
             self.apply_rules()
@@ -434,7 +482,7 @@ class ChaosTest:
             self.check_killed(fault['target'])
             member_id = self.start_consumer(fault['target'])
             what = f"restarted consumer {fault['target']}, it joins as {member_id}"
-        self.log(f"END   {fault['kind']}: {what}")
+        self.log(f"END   {fault['kind']}: {what}", 'end', fault)
 
     def check_killed(self, name):
         """Record a crash if a process ended with anything but the planned SIGKILL."""
@@ -485,7 +533,7 @@ class ChaosTest:
             groups = self.cluster.client.groups()['groups']
             stats = self.cluster.client.stats()['topics'].get(TOPIC, {})
         except APIError as exc:
-            self.log(f'status unavailable: {exc}')
+            self.log(f'status unavailable: {exc}', record=False)
             return
 
         # Sum the leaders' log ends and committed offsets, and note short ISRs. A
@@ -524,13 +572,14 @@ class ChaosTest:
                 if not self.cluster.running(name)]
         if down:
             line += ' | down: ' + ','.join(down)
-        self.log(line)
+        self.log(line, record=False)
 
     def end_chaos(self):
         """Clear every rule, restart whatever is down, and stop the producers."""
         self.log('chaos over: clearing all fault rules, restarting anything down, '
                  'stopping the producers')
         self.ended = time.monotonic()
+        self.set_phase('converging')
         self.active = []
         self.restart_exited()
         self.apply_rules()
@@ -642,6 +691,7 @@ class ChaosTest:
             ('no broker exited on its own', not crashed & set(self.cluster.broker_urls)),
             ('no consumer process exited on its own', not crashed & set(self.slots)),
         ]
+        self.checks = [{'name': name, 'ok': ok} for name, ok in checks]
         print('\nChecks')
         for name, ok in checks:
             print(f"  {'PASS' if ok else 'FAIL'}  {name}")
@@ -702,6 +752,9 @@ class ChaosTest:
         if self.writer is not None:
             self.writer.stop_event.set()
         if self.cluster is not None:
+            if self.dashboard_port is not None and self.cluster.running('dashboard'):
+                # Give the page time to show the result before the dashboard stops
+                time.sleep(DASHBOARD_LINGER_SECONDS)
             self.cluster.stop()
         if self.keep_dir or not self.passed:
             print(f'Logs and consumer output are in {self.work_dir}', flush=True)
